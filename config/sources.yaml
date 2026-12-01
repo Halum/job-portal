@@ -39,6 +39,20 @@ sources:
     cron: "35 */6 * * *"
     enabled: true
 
+  # Fürth and Nürnberg are about 40-45 min by train, added at Sajjad's request (2026-12-01).
+  # Nürnberg runs every 3 h: the adapter reads one result page per run and the city posts many ads.
+  - name: arbeitsagentur-fuerth
+    source_type: arbeitsagentur
+    url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=90762%20F%C3%BCrth&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
+    cron: "40 */6 * * *"
+    enabled: true
+
+  - name: arbeitsagentur-nuernberg
+    source_type: arbeitsagentur
+    url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=90402%20N%C3%BCrnberg&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
+    cron: "45 */3 * * *"
+    enabled: true
+
   - name: arbeitsagentur-coburg
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=96476%20Bad%20Rodach&umkreis=15&arbeitszeit=tz;snw;mj&sort=veroeffdatum&suchbereich=jobs"
