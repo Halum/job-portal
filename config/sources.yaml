@@ -51,7 +51,7 @@ sources:
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=90402%20N%C3%BCrnberg&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "45 */3 * * *"
-    enabled: true
+    enabled: false
 
   - name: arbeitsagentur-coburg
     source_type: arbeitsagentur
