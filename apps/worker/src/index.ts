@@ -41,7 +41,10 @@ const handleScrape = createScrapeHandler({
   logger,
   sources: config.sources,
 });
-const llm = createLlmClient({ apiKey: config.env.OPENROUTER_API_KEY });
+const llm = createLlmClient({
+  apiKey: config.env.TOKENHARBOR_API_KEY,
+  baseURL: config.app.llm.base_url,
+});
 // One notifier instance, shared by the enrichment handler (missing-prompt
 // terminal paths, PRD §11 step 2) and the worker `failed` handlers (PRD §13).
 const notify = createErrorNotifier({ db, config, logger });
@@ -80,7 +83,7 @@ scrapeWorker.on('failed', (job, err) => {
 });
 
 // Enrichment worker: concurrency + Redis-backed rate limiter per PRD §11
-// (protects the OpenRouter budget/rate limits shared across all sources).
+// (protects the LLM provider budget/rate limits shared across all sources).
 const enrichmentWorker = new Worker<EnrichmentPayload>(
   ENRICHMENT_QUEUE,
   async (job) => handleEnrichment(job.data),

@@ -1,7 +1,6 @@
 /**
- * OpenRouter client (PRD §11). Uses the OpenAI SDK pointed at OpenRouter's
- * base URL — OpenRouter is API-compatible with the OpenAI chat completions
- * shape.
+ * LLM client (PRD §11). Uses the OpenAI SDK pointed at an OpenAI-compatible
+ * provider (Token Harbor in prod; base URL from app.yaml `llm.base_url`).
  */
 
 import OpenAI from 'openai';
@@ -115,13 +114,19 @@ function isFilterPassOutput(value: unknown): value is FilterPassOutput {
 }
 
 /**
- * Builds the OpenRouter-backed LLM client (PRD §11). `filter` validates the
+ * Builds the LLM client (PRD §11). `filter` validates the
  * parsed shape strictly — a malformed filter response throws so BullMQ
  * retries the enrichment job. `summary` is returned as-is per PRD §11 step 6
  * (soft convention, no deep validation).
  */
-export function createLlmClient({ apiKey }: { apiKey: string }): LlmClient {
-  const client = new OpenAI({ apiKey, baseURL: 'https://openrouter.ai/api/v1' });
+export function createLlmClient({
+  apiKey,
+  baseURL,
+}: {
+  apiKey: string;
+  baseURL: string;
+}): LlmClient {
+  const client = new OpenAI({ apiKey, baseURL });
 
   return {
     async filter(input) {

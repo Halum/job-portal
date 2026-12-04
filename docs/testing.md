@@ -42,7 +42,7 @@ downstream `docker-build` job (PRD §17).
   Cover the DB repositories, the API endpoints end-to-end via supertest, and
   the BullMQ scrape→enqueue flow. These suites `describe.skipIf(!docker)` —
   they skip cleanly when no Docker daemon is reachable, and run in full in CI.
-- **Mocked external services** — the OpenAI SDK (OpenRouter) and the n8n error
+- **Mocked external services** — the OpenAI SDK (Token Harbor) and the n8n error
   webhook (`fetch`) are always stubbed; tests never make network calls.
 
 ## Manual smoke scripts (not part of coverage)

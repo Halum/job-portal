@@ -27,7 +27,7 @@ describe('createLlmClient.filter', () => {
         }),
       ),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     await expect(llm.filter(input)).resolves.toEqual({
       output: {
         german_phrase: 'Deutsch (Wort und Schrift)',
@@ -59,7 +59,7 @@ describe('createLlmClient.filter', () => {
         JSON.stringify({ german_phrase: null, german_requirement: 'NONE', reason: 'no mention' }),
       ),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     const { output } = await llm.filter(input);
     expect(output.german_requirement).toBe('NONE');
     expect(output.german_phrase).toBeNull();
@@ -71,7 +71,7 @@ describe('createLlmClient.filter', () => {
         '```json\n{"german_phrase":null,"german_requirement":"NONE","reason":"none"}\n```',
       ),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     const { output } = await llm.filter(input);
     expect(output.german_requirement).toBe('NONE');
   });
@@ -80,7 +80,7 @@ describe('createLlmClient.filter', () => {
     create.mockResolvedValueOnce(
       completionWith(JSON.stringify({ german_phrase: null, reason: 'no verdict' })),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     await expect(llm.filter(input)).rejects.toThrow();
   });
 
@@ -90,7 +90,7 @@ describe('createLlmClient.filter', () => {
         JSON.stringify({ german_phrase: null, german_requirement: 'MAYBE', reason: 'r' }),
       ),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     await expect(llm.filter(input)).rejects.toThrow();
   });
 
@@ -98,13 +98,13 @@ describe('createLlmClient.filter', () => {
     create.mockResolvedValueOnce(
       completionWith(JSON.stringify({ should_notify: true, reason: 'matches criteria' })),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     await expect(llm.filter(input)).rejects.toThrow();
   });
 
   it('throws on unparsable content', async () => {
     create.mockResolvedValueOnce(completionWith('not json'));
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     await expect(llm.filter(input)).rejects.toThrow();
   });
 });
@@ -130,7 +130,7 @@ describe('createLlmClient.summary', () => {
     create.mockResolvedValueOnce(
       completionWith(JSON.stringify({ summary_en: 'a summary', key_points: ['a', 'b'] })),
     );
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     await expect(llm.summary(input)).resolves.toEqual({
       output: { summary_en: 'a summary', key_points: ['a', 'b'] },
       cost: {
@@ -155,7 +155,7 @@ describe('createLlmClient.summary', () => {
       }),
       model: 'meta-llama/llama-3.1-8b-instruct',
     });
-    const llm = createLlmClient({ apiKey: 'k' });
+    const llm = createLlmClient({ apiKey: 'k', baseURL: 'https://example.test/v1' });
     const result = await llm.summary(input);
     expect(result.cost).toEqual({
       model: 'meta-llama/llama-3.1-8b-instruct',
