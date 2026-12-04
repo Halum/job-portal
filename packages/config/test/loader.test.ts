@@ -9,7 +9,7 @@ const fixturesDir = path.dirname(fileURLToPath(import.meta.url)) + '/fixtures';
 const validEnv = {
   DATABASE_URL: 'postgres://user:pass@localhost:5432/db',
   REDIS_URL: 'redis://localhost:6379',
-  OPENROUTER_API_KEY: 'sk-test',
+  TOKENHARBOR_API_KEY: 'sk-test',
   API_BEARER_TOKEN: 'secret-token',
   LOG_LEVEL: 'info',
   NODE_ENV: 'test',

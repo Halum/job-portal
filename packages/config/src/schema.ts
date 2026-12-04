@@ -39,6 +39,7 @@ const retryConfigSchema = z.object({
 
 export const appConfigFileSchema = z.object({
   llm: z.object({
+    base_url: z.string().url(),
     filter: llmModelConfigSchema,
     summary: llmModelConfigSchema,
     global_concurrency: z.number().int().positive(),
@@ -63,7 +64,7 @@ export const appConfigFileSchema = z.object({
 export const envSchema = z.object({
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
   REDIS_URL: z.string().min(1, 'REDIS_URL is required'),
-  OPENROUTER_API_KEY: z.string().default(''),
+  TOKENHARBOR_API_KEY: z.string().default(''),
   API_BEARER_TOKEN: z.string().min(1, 'API_BEARER_TOKEN is required'),
   LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),

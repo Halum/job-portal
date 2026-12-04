@@ -13,7 +13,7 @@ to run for years on a home server with an existing Postgres and Redis.
    REST API, bambase.de HTML, formerly feki.de) on its own schedule, normalizes listings, and inserts
    new ones (deduped on `source + external_id`).
 2. **Enrich** — the job's description is fetched, then run through two LLM passes
-   on OpenRouter. The **filter** pass *extracts* what the posting says about the
+   on Token Harbor. The **filter** pass *extracts* what the posting says about the
    candidate's German (`{german_phrase, german_requirement, reason}`) and the
    worker derives the match verdict in code (German required ⇒ filtered out).
    Matches get a richer **summary** pass (English title, summary, key points).
@@ -46,7 +46,7 @@ an n8n webhook — off by default (`n8n.error_webhook_url: ""`).
   │                  enrichment queue ──► enrichment worker                  │
   │                                            │  two-pass                   │
   │                                            ▼                             │
-  │                                     OpenRouter LLM                       │
+  │                                     Token Harbor LLM                     │
   │                                     filter ──► summary                   │
   │                                            │                             │
   │      on final failure ─► errors row (n8n pulls via GET /api/errors)      │
@@ -90,7 +90,7 @@ packages/
   db/          Drizzle schema, migrations, repositories, advisory-lock runner
   config/      zod-validated config loader (YAML + env)
   scrapers/    Adapter interface + Arbeitsagentur / feki adapters
-  llm/         OpenRouter client + prompt template rendering
+  llm/         Token Harbor client + prompt template rendering
   shared/      Logger, error classes, shared types, BullMQ queue helpers
 config/
   sources.yaml   Source declarations (name, source_type, url, cron, enabled)
@@ -114,7 +114,7 @@ docs/
 - **pnpm 9** (`corepack enable` picks up the pinned version)
 - **Docker** — to run Postgres/Redis locally and for the Testcontainers-backed
   integration suite
-- **An OpenRouter API key** for enrichment (optional to boot — without it,
+- **A Token Harbor API key** for enrichment (optional to boot — without it,
   scraping still runs and jobs queue up as `unenriched`; drain them later with
   `POST /api/admin/reenrich` once the key is set)
 
@@ -133,7 +133,7 @@ Two layers (see PRD §7):
   |---|---|
   | `DATABASE_URL` | Postgres connection string |
   | `REDIS_URL` | Redis connection string |
-  | `OPENROUTER_API_KEY` | LLM enrichment (may be empty to defer enrichment) |
+  | `TOKENHARBOR_API_KEY` | LLM enrichment (may be empty to defer enrichment) |
   | `API_BEARER_TOKEN` | Static token required on every route except `/health` |
   | `LOG_LEVEL` | `debug` \| `info` \| `warn` \| `error` |
   | `NODE_ENV` | `development` \| `test` \| `production` |
@@ -149,7 +149,7 @@ Full step-by-step (DB/user creation, `.env`, troubleshooting) is in
 ```bash
 corepack enable
 pnpm install
-cp .env.example .env      # fill in DATABASE_URL, REDIS_URL, API_BEARER_TOKEN, OPENROUTER_API_KEY
+cp .env.example .env      # fill in DATABASE_URL, REDIS_URL, API_BEARER_TOKEN, TOKENHARBOR_API_KEY
 ```
 
 Bring up Postgres and Redis however you like — e.g. one-off containers:
@@ -222,9 +222,9 @@ Operational notes:
   reachable (`503` otherwise) — wire it to your uptime check.
 - **Logs**: pino JSON to stdout; captured by Docker. Request IDs on the API, job
   IDs on the worker.
-- **Backpressure / rate limits**: enrichment concurrency and the OpenRouter rate
+- **Backpressure / rate limits**: enrichment concurrency and the Token Harbor rate
   limit are set in `app.yaml` (`llm.global_concurrency`, `llm.rate_limit`).
-- **Recovering a backlog**: if OpenRouter was down, re-queue stuck jobs with
+- **Recovering a backlog**: if Token Harbor was down, re-queue stuck jobs with
   `POST /api/admin/reenrich` (filter by `status`, `source`, or a time window).
 
 ## API surface

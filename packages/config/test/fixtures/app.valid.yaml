@@ -1,4 +1,5 @@
 llm:
+  base_url: "https://example.test/v1"
   filter:
     model: "openai/gpt-4o-mini"
     max_tokens: 300

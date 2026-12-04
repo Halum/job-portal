@@ -1,16 +1,16 @@
 # Application-level config (non-secret). Secrets and connection strings live
 # in env vars (.env / GitHub secrets / host env) — see .env.example.
 llm:
+  # Token Harbor, OpenAI-compatible. Key: TOKENHARBOR_API_KEY env.
+  base_url: "https://tokenharbor.ai/v1"
   filter:
-    # 70b, not 8b: the German-language filter needs the model to actually read
-    # the requirements block. Benchmarked on 10 real feki postings — 8b scored
-    # 8/10 only by rubber-stamping every job `should_notify: true`; 70b hit
-    # 10/10 and quotes the German phrase it rejected on. ~10x cost, ~$1/month.
-    model: "meta-llama/llama-3.3-70b-instruct"
+    # Verdict is ignored while every source has skip_language_filter; the call
+    # still runs so german_requirement keeps being recorded.
+    model: "gpt-6-luna"
     max_tokens: 300
     temperature: 0
   summary:
-    model: "meta-llama/llama-3.1-8b-instruct"
+    model: "gpt-6-luna"
     max_tokens: 800
     temperature: 0.3
   global_concurrency: 4

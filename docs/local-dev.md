@@ -40,7 +40,7 @@ Fill in:
 ```
 DATABASE_URL=postgres://job_portal_app:<password>@<host>:5432/job_portal
 REDIS_URL=redis://<host>:6379
-OPENROUTER_API_KEY=<your key, or leave blank to defer enrichment>
+TOKENHARBOR_API_KEY=<your key, or leave blank to defer enrichment>
 API_BEARER_TOKEN=<any random string>
 LOG_LEVEL=debug
 NODE_ENV=development
