@@ -55,7 +55,7 @@ Job `status`: `unenriched` → `matched` | `filtered_out` | `enrichment_failed`.
 
 - **Migrations self-apply at boot under a Postgres advisory lock** (`packages/db/src/migrate.ts`), so parallel api+worker starts never race. A waiter re-runs `migrate` (idempotent, `__drizzle_migrations`-guarded) rather than assuming the previous holder finished — guards against a crash mid-migration.
 
-- **Config is two layers, both loaded + zod-validated at boot** (`packages/config`): `config/sources.yaml` (per-source `name`, `source_type`, `url`, 5-field `Europe/Berlin` cron, `enabled`) and `config/app.yaml` (LLM models, retries/backoff, rate limit, n8n webhook, timezone). Secrets come from env only (`DATABASE_URL`, `REDIS_URL`, `OPENROUTER_API_KEY`, `API_BEARER_TOKEN`). Boot fails loudly on any missing/malformed value.
+- **Config is two layers, both loaded + zod-validated at boot** (`packages/config`): `config/sources.yaml` (per-source `name`, `source_type`, `url`, 5-field `Europe/Berlin` cron, `enabled`) and `config/app.yaml` (LLM models, retries/backoff, rate limit, n8n webhook, timezone). Secrets come from env only (`DATABASE_URL`, `REDIS_URL`, `TOKENHARBOR_API_KEY`, `API_BEARER_TOKEN`). Boot fails loudly on any missing/malformed value.
 
 - **Scrape handler takes the source `url` from loaded config, not the job payload.** BullMQ repeatables carry their data forward run to run and re-adding with new data does not overwrite the scheduled job, so `payload.url` goes stale after a `sources.yaml` url change. Keep the config lookup in `createScrapeHandler`.
 
@@ -76,4 +76,4 @@ After a change that introduces a new non-obvious operational rule, a new gotcha,
 
 ## Coverage gate
 
-CI runs `test:coverage` with enforced thresholds (lines/statements/functions 80%, branches 70%) — a drop below fails the build. Barrel `index.ts` files, schema DDL, generated migrations, `types.ts`, and the live `smoke.ts` are excluded (see `vitest.config.ts`). External services (OpenRouter/OpenAI SDK, n8n webhook `fetch`) are always stubbed; tests make no network calls.
+CI runs `test:coverage` with enforced thresholds (lines/statements/functions 80%, branches 70%) — a drop below fails the build. Barrel `index.ts` files, schema DDL, generated migrations, `types.ts`, and the live `smoke.ts` are excluded (see `vitest.config.ts`). External services (Token Harbor via the OpenAI SDK, n8n webhook `fetch`) are always stubbed; tests make no network calls.

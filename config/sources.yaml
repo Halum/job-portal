@@ -1,12 +1,14 @@
 # Source declarations. Each entry drives one BullMQ repeatable scrape job.
 # cron is a standard 5-field expression, interpreted in the timezone set in
 # app.yaml (Europe/Berlin).
+# skip_language_filter: true on every source turns the German-requirement filter off (Sajjad, 2026-12-04).
 sources:
   - name: arbeitsagentur-bamberg
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=96052%20Bamberg&umkreis=15&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "0 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   # Towns within about 30 min by train from Bamberg; small radius keeps villages without a station out.
   - name: arbeitsagentur-forchheim
@@ -14,30 +16,35 @@ sources:
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=91301%20Forchheim&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "15 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   - name: arbeitsagentur-erlangen
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=91052%20Erlangen&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "20 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   - name: arbeitsagentur-schweinfurt
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=97421%20Schweinfurt&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "25 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   - name: arbeitsagentur-lichtenfels
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=96215%20Lichtenfels&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "30 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   - name: arbeitsagentur-hassfurt
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=97437%20Ha%C3%9Ffurt&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "35 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   # Fürth and Nürnberg are about 40-45 min by train, added at Sajjad's request (2026-12-01).
   # Nürnberg runs every 3 h: the adapter reads one result page per run and the city posts many ads.
@@ -46,18 +53,21 @@ sources:
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=90762%20F%C3%BCrth&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "40 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   - name: arbeitsagentur-nuernberg
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=90402%20N%C3%BCrnberg&umkreis=5&arbeitszeit=tz;snw;mj&sort=veroeffdatum"
     cron: "45 */3 * * *"
-    enabled: true
+    enabled: false
+    skip_language_filter: true
 
   - name: arbeitsagentur-coburg
     source_type: arbeitsagentur
     url: "https://www.arbeitsagentur.de/jobsuche/suche?angebotsart=1&wo=96476%20Bad%20Rodach&umkreis=15&arbeitszeit=tz;snw;mj&sort=veroeffdatum&suchbereich=jobs"
     cron: "5 */6 * * *"
     enabled: true
+    skip_language_filter: true
 
   - name: arbeitsagentur-frankfurt
     source_type: arbeitsagentur
@@ -71,3 +81,4 @@ sources:
     url: "https://bambase.de/jobs"
     cron: "0 7,19 * * *"
     enabled: true
+    skip_language_filter: true

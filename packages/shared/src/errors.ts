@@ -42,7 +42,7 @@ export class NotFoundError extends AppError {
   }
 }
 
-/** Thrown when a dependency (Postgres, Redis, OpenRouter) is unreachable. */
+/** Thrown when a dependency (Postgres, Redis, LLM provider) is unreachable. */
 export class DependencyError extends AppError {
   constructor(message: string, options: { cause?: unknown } = {}) {
     super(message, { code: 'DEPENDENCY_ERROR', isOperational: true, cause: options.cause });
