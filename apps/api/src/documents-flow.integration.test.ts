@@ -91,6 +91,7 @@ describe('Documents flow end to end', () => {
     projects: { name: string; points: Pt[] }[];
     resumeEntries: { id: string }[];
     coverLetterOutline: { paragraphs: Pt[] }[];
+    letterGuide: { title: string; text: string }[];
     packet: {
       version: number;
       resumeOverCap: boolean;
@@ -143,7 +144,13 @@ describe('Documents flow end to end', () => {
         {
           name: 'Einleitung',
           paragraphs: [
-            { text: 'mit Freude habe ich Ihre Anzeige gelesen.', themes: [], skills: [] },
+            {
+              text: 'mit Freude habe ich Ihre Anzeige gelesen, {company}.',
+              themes: [],
+              skills: [],
+              title: 'Einstieg',
+              isDefault: true,
+            },
           ],
         },
       ],
@@ -166,6 +173,7 @@ describe('Documents flow end to end', () => {
       ],
       items: [
         { kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } },
+        { kind: 'letter_guide', value: { title: 'Format', text: 'Eine Seite, drei Absätze.' } },
         {
           kind: 'project',
           value: { name: 'Saisonkalender', link: null, start: '2025-12', end: null },
@@ -202,6 +210,14 @@ describe('Documents flow end to end', () => {
         text: 'Kräuter im eigenen Garten ziehen',
         meta: { onRequest: false, usageRule: null, bankTags: [] },
       },
+    ]);
+    expect(bank.coverLetterOutline[0]?.paragraphs[0]).toMatchObject({
+      text: 'mit Freude habe ich Ihre Anzeige gelesen, {company}.',
+      title: 'Einstieg',
+      isDefault: true,
+    });
+    expect(bank.letterGuide).toMatchObject([
+      { title: 'Format', text: 'Eine Seite, drei Absätze.' },
     ]);
     expect(view.projects).toMatchObject([
       {

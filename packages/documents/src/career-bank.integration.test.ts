@@ -529,6 +529,29 @@ describe('Career bank items through the Documents interface', () => {
     ).toBe('invalid_argument');
   });
 
+  it('takes 40 outline sections and 300 Resume entries in one import and refuses one more of each', async () => {
+    const user = '00000000-0000-4000-8000-00000000000a';
+    const sections = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({ name: `Abschnitt ${String(i)}`, paragraphs: [] }));
+    const skills = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        kind: 'skill' as const,
+        name: `Fertigkeit ${String(i)}`,
+      }));
+    const counts = await docs.importCareerBank(
+      user,
+      { coverLetterOutline: sections(40), resumeEntries: skills(300) },
+      'skill',
+    );
+    expect([counts.outlineSections, counts.resumeEntries]).toEqual([40, 300]);
+    expect(
+      await code(docs.importCareerBank(user, { coverLetterOutline: sections(41) }, 'skill')),
+    ).toBe('invalid_argument');
+    expect(await code(docs.importCareerBank(user, { resumeEntries: skills(301) }, 'skill'))).toBe(
+      'invalid_argument',
+    );
+  });
+
   it('round-trips the Cover letter guide in order: generic import, read, edit, hide, history and restore', async () => {
     const user = '00000000-0000-4000-8000-000000000009';
     const long = 'b'.repeat(4000);
