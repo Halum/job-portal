@@ -55,29 +55,8 @@ export {
 /** The upload limit, per file. The route enforces it before it reads the whole body. */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
-/** The kinds the import takes under their own keys; every other top-level kind comes through the generic `items` list. */
-const KEYED_KINDS: readonly CareerItemKind[] = [
-  'work_experience',
-  'experience_point',
-  'resume_entry',
-  'outline_section',
-  'cover_letter_paragraph',
-  'writing_style',
-  'contact',
-];
-/** The top-level kinds save_career_bank takes as generic items. */
-export const GENERIC_IMPORT_KINDS = TOP_KINDS.filter((k) => !KEYED_KINDS.includes(k));
-
-const genericValue = z.record(z.string(), z.unknown());
-/** One item of a kind without its own import key, with its children; values are checked against the registry on import. */
-const genericItem = z.object({
-  kind: z.enum(GENERIC_IMPORT_KINDS as unknown as readonly [CareerItemKind, ...CareerItemKind[]]),
-  value: genericValue,
-  children: z.array(z.object({ kind: z.enum(CAREER_ITEM_KINDS), value: genericValue })).default([]),
-});
-
-/** A reviewed parse of the Master resume and Master cover letter. Every part is optional, but not all of them. */
-export const careerBankImport = z.object({
+/** The parts of the import keyed by their `get_career_bank` key, for the kinds older than the generic `items` list. */
+const keyedParts = {
   workExperiences: z
     .array(
       workExperienceValue.extend({
@@ -97,7 +76,29 @@ export const careerBankImport = z.object({
     .default([]),
   writingStyle: writingStyleValue.optional(),
   contact: contactValue.optional(),
-  items: z.array(genericItem).optional(),
+};
+/** The top-level kinds save_career_bank takes under their own key. */
+export const KEYED_IMPORT_KINDS = TOP_KINDS.filter((k) => CAREER_KINDS[k].key in keyedParts);
+/** The top-level kinds save_career_bank takes as generic items: every one without its own key. */
+export const GENERIC_IMPORT_KINDS = TOP_KINDS.filter((k) => !KEYED_IMPORT_KINDS.includes(k));
+
+const capSum = (kinds: readonly CareerItemKind[]) =>
+  kinds.reduce((sum, k) => sum + CAREER_KINDS[k].cap, 0);
+const genericValue = z.record(z.string(), z.unknown());
+/** One item of a kind without its own import key, with its children; kind, values, parent rule and caps are checked against the registry on import. */
+const genericItem = z.object({
+  kind: z.enum(CAREER_ITEM_KINDS),
+  value: genericValue,
+  children: z
+    .array(z.object({ kind: z.enum(CAREER_ITEM_KINDS), value: genericValue }))
+    .max(capSum(CAREER_ITEM_KINDS.filter((k) => parentsOf(k).length > 0)))
+    .default([]),
+});
+
+/** A reviewed parse of the Master resume and Master cover letter. Every part is optional, but not all of them. */
+export const careerBankImport = z.object({
+  ...keyedParts,
+  items: z.array(genericItem).max(capSum(GENERIC_IMPORT_KINDS)).optional(),
 });
 export type CareerBankImport = z.infer<typeof careerBankImport>;
 
@@ -721,8 +722,8 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
           await checkPhoto(tx, userId, 'contact', contact);
           await writeSingleton(tx, userId, 'contact', contact, 'import', actor);
         }
-        const items: Partial<Record<CareerItemKind, number>> = {};
-        const count = (kind: CareerItemKind) => (items[kind] = (items[kind] ?? 0) + 1);
+        const itemCounts: Partial<Record<CareerItemKind, number>> = {};
+        const count = (kind: CareerItemKind) => (itemCounts[kind] = (itemCounts[kind] ?? 0) + 1);
         for (const { kind, value, children } of generic) {
           const item = await add(kind, null, value);
           count(kind);
@@ -739,7 +740,7 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
           coverLetterParagraphs,
           writingStyle: writingStyle !== undefined,
           contact: contact !== undefined,
-          items,
+          items: itemCounts,
         };
       });
     },

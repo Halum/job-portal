@@ -14,6 +14,7 @@ import {
   REVISION_ACTORS,
   CAREER_KINDS,
   GENERIC_IMPORT_KINDS,
+  KEYED_IMPORT_KINDS,
   TOP_KINDS,
   careerBankImport,
   childKindsOf,
@@ -208,10 +209,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'save_career_bank',
     {
-      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(
-        true,
-        TOP_KINDS.filter((k) => !GENERIC_IMPORT_KINDS.includes(k)),
-      )}; items, a list of {kind, value, children: [{kind, value}]} for every other kind: ${genericParts}. Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
+      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(true, KEYED_IMPORT_KINDS)}; items, a list of {kind, value, children: [{kind, value}]} for every other kind: ${genericParts}. Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
       inputSchema: careerBankImport.shape,
       outputSchema: {
         workExperiences: z.number(),
@@ -222,7 +220,7 @@ export function registerDocumentsTools(
         writingStyle: z.boolean(),
         contact: z.boolean(),
         items: z
-          .record(z.string(), z.number())
+          .partialRecord(z.enum(CAREER_ITEM_KINDS), z.number())
           .describe('generic items stored per kind, children included'),
       },
     },
