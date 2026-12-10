@@ -15,6 +15,7 @@ export const CAREER_LIMITS = {
   paragraphs: 20,
   words: 50,
   links: 10,
+  details: 30,
   bankTags: 100,
 };
 
@@ -37,6 +38,11 @@ export type ItemMeta = z.infer<typeof itemMeta>;
 const meta = { meta: itemMeta.prefault({}) };
 
 export const SKILL_LEVELS = ['advanced', 'intermediate'] as const;
+
+const httpLink = z
+  .string()
+  .regex(/^https?:\/\/\S+$/, 'use an http or https link')
+  .max(300);
 
 const partialDate = z
   .string()
@@ -73,6 +79,8 @@ export const resumeEntryValue = z.discriminatedUnion('kind', [
     start: partialDate.nullable(),
     end: partialDate.nullable(),
     place: short.nullable(),
+    /** The programme or university page. */
+    link: httpLink.nullable().default(null),
     ...meta,
   }),
   z.object({
@@ -119,10 +127,12 @@ export const writingStyleValue = z.object({
 });
 export type WritingStyleValue = z.infer<typeof writingStyleValue>;
 
-const httpLink = z
-  .string()
-  .regex(/^https?:\/\/\S+$/, 'use an http or https link')
-  .max(300);
+/** One contact detail row: an alternate email, a personal detail, with a note on when to use it. */
+const contactDetail = z.object({
+  label: short,
+  value: short,
+  note: z.string().min(1).max(CAREER_LIMITS.text).nullable(),
+});
 
 /** The contact details, one set per user; the photo is an uploaded file id of kind photo. */
 export const contactValue = z.object({
@@ -132,6 +142,8 @@ export const contactValue = z.object({
   email: short.nullable(),
   links: z.array(httpLink).max(CAREER_LIMITS.links),
   photoFileId: z.uuid().nullable(),
+  /** Further details beyond the default email and phone, such as another email or a date of birth. */
+  details: z.array(contactDetail).max(CAREER_LIMITS.details).default([]),
   ...meta,
 });
 export type ContactValue = z.infer<typeof contactValue>;
@@ -203,7 +215,7 @@ export const CAREER_KINDS = {
     key: 'resumeEntries',
     label: 'Resume entry',
     description:
-      '{kind: education|skill|language|certificate, ...fields of that kind; a skill also takes level advanced|intermediate|null and category|null}',
+      '{kind: education|skill|language|certificate, ...fields of that kind; a skill also takes level advanced|intermediate|null and category|null; an education entry also takes link|null, the programme or university page}',
   },
   outline_section: {
     schema: outlineSectionValue,
@@ -243,7 +255,8 @@ export const CAREER_KINDS = {
     cap: 1,
     key: 'contact',
     label: 'contact details',
-    description: '{name, address, phone, email, links, photoFileId: an uploaded photo or null}',
+    description:
+      '{name, address, phone, email (the default ones), links, photoFileId: an uploaded photo or null, details: up to 30 {label, value, note|null} rows such as another email or a personal detail}',
   },
   interest: {
     schema: interestValue,
