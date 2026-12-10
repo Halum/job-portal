@@ -1,0 +1,241 @@
+import { z } from 'zod';
+
+/** Caps on the Career bank: text lengths and list sizes, enforced at the MCP boundary and on import. */
+export const CAREER_LIMITS = {
+  text: 1000,
+  short: 200,
+  labelLength: 60,
+  labels: 20,
+  points: 50,
+  experiences: 50,
+  entries: 100,
+  sections: 20,
+  paragraphs: 20,
+  words: 50,
+  links: 10,
+};
+
+const partialDate = z
+  .string()
+  .regex(/^\d{4}(-\d{2}(-\d{2})?)?$/, 'use YYYY, YYYY-MM or YYYY-MM-DD');
+
+/** The stored value of a Work experience. */
+export const workExperienceValue = z.object({
+  role: z.string().min(1).max(CAREER_LIMITS.short),
+  organisation: z.string().min(1).max(CAREER_LIMITS.short),
+  start: partialDate,
+  end: partialDate.nullable().describe('null while the role is current'),
+  place: z.string().max(CAREER_LIMITS.short).nullable(),
+});
+export type WorkExperienceValue = z.infer<typeof workExperienceValue>;
+
+/** The stored value of an Experience point; skills are its labels. */
+export const experiencePointValue = z.object({
+  text: z.string().min(1).max(CAREER_LIMITS.text),
+  skills: z.array(z.string().min(1).max(CAREER_LIMITS.labelLength)).max(CAREER_LIMITS.labels),
+});
+export type ExperiencePointValue = z.infer<typeof experiencePointValue>;
+
+const short = z.string().min(1).max(CAREER_LIMITS.short);
+const label = z.string().min(1).max(CAREER_LIMITS.labelLength);
+
+/** The stored value of a Resume entry; the fields depend on its kind. */
+export const resumeEntryValue = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('education'),
+    institution: short,
+    degree: short,
+    start: partialDate.nullable(),
+    end: partialDate.nullable(),
+    place: short.nullable(),
+  }),
+  z.object({ kind: z.literal('skill'), name: short }),
+  z.object({ kind: z.literal('language'), name: short, level: short.nullable() }),
+  z.object({
+    kind: z.literal('certificate'),
+    name: short,
+    issuer: short.nullable(),
+    date: partialDate.nullable(),
+  }),
+]);
+export type ResumeEntryValue = z.infer<typeof resumeEntryValue>;
+
+/** The stored value of a Cover letter outline section. */
+export const outlineSectionValue = z.object({ name: short });
+export type OutlineSectionValue = z.infer<typeof outlineSectionValue>;
+
+/** The stored value of a Cover letter paragraph; themes and skills are its labels. */
+export const coverLetterParagraphValue = z.object({
+  text: z.string().min(1).max(CAREER_LIMITS.text),
+  themes: z.array(label).max(CAREER_LIMITS.labels),
+  skills: z.array(label).max(CAREER_LIMITS.labels),
+});
+export type CoverLetterParagraphValue = z.infer<typeof coverLetterParagraphValue>;
+
+/** The Writing style profile, one per user. */
+export const writingStyleValue = z.object({
+  tone: short,
+  sentenceNotes: z.string().min(1).max(CAREER_LIMITS.text),
+  wordsUsed: z.array(label).max(CAREER_LIMITS.words),
+  wordsAvoided: z.array(label).max(CAREER_LIMITS.words),
+  salutation: short,
+  signOff: short,
+});
+export type WritingStyleValue = z.infer<typeof writingStyleValue>;
+
+/** The contact details, one set per user; the photo is an uploaded file id of kind photo. */
+export const contactValue = z.object({
+  name: short,
+  address: short.nullable(),
+  phone: short.nullable(),
+  email: short.nullable(),
+  links: z
+    .array(
+      z
+        .string()
+        .regex(/^https?:\/\/\S+$/, 'use an http or https link')
+        .max(300),
+    )
+    .max(CAREER_LIMITS.links),
+  photoFileId: z.uuid().nullable(),
+});
+export type ContactValue = z.infer<typeof contactValue>;
+
+/** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
+interface KindSpec {
+  /** The zod schema of the stored value: the import, every edit, a restore and the read parse with it. */
+  schema: z.ZodType;
+  /** The kinds its parent item may be; empty for a top-level kind. One nesting level only. */
+  parents: readonly string[];
+  /** One item per user: a write updates it, and it cannot be hidden. */
+  singleton: boolean;
+  /** A Target may hide, replace or add it (a Career bank override). */
+  overridable: boolean;
+  /** The most items of the kind one import takes (per parent for a child kind). */
+  cap: number;
+  /** The key it appears under in get_career_bank: on the bank for a top-level kind, on its parent for a child kind. */
+  key: string;
+  /** Its glossary name, for messages and tool descriptions. */
+  label: string;
+  /** Its value in one line, for the tool descriptions. */
+  description: string;
+}
+
+export const CAREER_KINDS = {
+  work_experience: {
+    schema: workExperienceValue,
+    parents: [],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.experiences,
+    key: 'workExperiences',
+    label: 'Work experience',
+    description: '{role, organisation, start, end|null, place|null}',
+  },
+  experience_point: {
+    schema: experiencePointValue,
+    parents: ['work_experience'],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.points,
+    key: 'points',
+    label: 'Experience point',
+    description: '{text, skills}',
+  },
+  resume_entry: {
+    schema: resumeEntryValue,
+    parents: [],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.entries,
+    key: 'resumeEntries',
+    label: 'Resume entry',
+    description: '{kind: education|skill|language|certificate, ...fields of that kind}',
+  },
+  outline_section: {
+    schema: outlineSectionValue,
+    parents: [],
+    singleton: false,
+    overridable: false,
+    cap: CAREER_LIMITS.sections,
+    key: 'coverLetterOutline',
+    label: 'Cover letter outline section',
+    description: '{name}',
+  },
+  cover_letter_paragraph: {
+    schema: coverLetterParagraphValue,
+    parents: ['outline_section'],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.paragraphs,
+    key: 'paragraphs',
+    label: 'Cover letter paragraph',
+    description: '{text, themes, skills}',
+  },
+  writing_style: {
+    schema: writingStyleValue,
+    parents: [],
+    singleton: true,
+    overridable: false,
+    cap: 1,
+    key: 'writingStyle',
+    label: 'Writing style',
+    description: '{tone, sentenceNotes, wordsUsed, wordsAvoided, salutation, signOff}',
+  },
+  contact: {
+    schema: contactValue,
+    parents: [],
+    singleton: true,
+    overridable: false,
+    cap: 1,
+    key: 'contact',
+    label: 'contact details',
+    description: '{name, address, phone, email, links, photoFileId: an uploaded photo or null}',
+  },
+} as const satisfies Record<string, KindSpec>;
+
+type Registry = typeof CAREER_KINDS;
+export type CareerItemKind = keyof Registry;
+type Spec<K extends CareerItemKind> = Registry[K];
+type Where<P extends keyof KindSpec, V> = {
+  [K in CareerItemKind]: Spec<K>[P] extends V ? K : never;
+}[CareerItemKind];
+
+/** The value of one kind, as stored and read. */
+export type CareerValue<K extends CareerItemKind> = z.infer<Spec<K>['schema']>;
+type TopKind = Where<'parents', readonly []>;
+type ChildKind<P extends CareerItemKind> = {
+  [K in CareerItemKind]: P extends Spec<K>['parents'][number] ? K : never;
+}[CareerItemKind];
+export type SingletonKind = Where<'singleton', true>;
+export type OverrideItemKind = Where<'overridable', true>;
+
+/** One item with the fields X adds (id and hidden, or a Target's markers), its children under their keys. */
+export type BankNode<K extends CareerItemKind, X> = CareerValue<K> &
+  X & { [C in ChildKind<K> as Spec<C>['key']]: (CareerValue<C> & X)[] };
+
+/** The Career bank items, one key per top-level kind: a list, or the one item or null for a singleton. */
+export type BankItems<X> = {
+  -readonly [K in TopKind as Spec<K>['key']]: Spec<K>['singleton'] extends true
+    ? BankNode<K, X> | null
+    : BankNode<K, X>[];
+};
+
+type NonEmpty<T> = readonly [T, ...T[]];
+const kinds = Object.keys(CAREER_KINDS) as unknown as NonEmpty<CareerItemKind>;
+const which = <K extends CareerItemKind>(test: (k: CareerItemKind) => boolean) =>
+  kinds.filter(test) as unknown as NonEmpty<K>;
+
+export const CAREER_ITEM_KINDS = kinds;
+/** Kinds with exactly one item per user: a write to them updates it. */
+export const SINGLETON_KINDS = which<SingletonKind>((k) => CAREER_KINDS[k].singleton);
+export const OVERRIDE_ITEM_KINDS = which<OverrideItemKind>((k) => CAREER_KINDS[k].overridable);
+
+/** The kinds a kind's parent may be; typed here so a misspelt parent fails the type check. */
+export const parentsOf = (kind: CareerItemKind): readonly CareerItemKind[] =>
+  CAREER_KINDS[kind].parents;
+/** Kinds with no parent, in registry order. */
+export const TOP_KINDS = kinds.filter((k) => parentsOf(k).length === 0);
+/** The kinds whose items sit under an item of this kind. */
+export const childKindsOf = (kind: CareerItemKind): CareerItemKind[] =>
+  kinds.filter((k) => parentsOf(k).includes(kind));

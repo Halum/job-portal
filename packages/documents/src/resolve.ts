@@ -1,6 +1,6 @@
 import type { CareerBank } from './documents';
-
-import type { OverrideAction, OverrideItemKind } from './schema';
+import { CAREER_KINDS, TOP_KINDS, childKindsOf, type BankItems } from './registry';
+import type { CareerItemKind, OverrideAction, OverrideItemKind } from './schema';
 
 export {
   OVERRIDE_ACTIONS,
@@ -40,27 +40,21 @@ export type Marked<T> = T & {
 };
 
 type Item = { id: string; hidden: boolean };
-type WE = Omit<CareerBank['workExperiences'][number], 'points'>;
-type EP = CareerBank['workExperiences'][number]['points'][number];
-type RE = CareerBank['resumeEntries'][number];
-type OS = Omit<CareerBank['coverLetterOutline'][number], 'paragraphs'>;
-type CLP = CareerBank['coverLetterOutline'][number]['paragraphs'][number];
+type Node = Item & Record<string, unknown>;
 
-export interface TargetCareerBank {
+export type TargetCareerBank = {
   masterDocuments: CareerBank['masterDocuments'];
-  workExperiences: (Marked<WE> & {
-    points: Marked<EP>[];
-  })[];
-  resumeEntries: Marked<RE>[];
-  coverLetterOutline: (Marked<OS> & {
-    paragraphs: Marked<CLP>[];
-  })[];
-  writingStyle: Marked<NonNullable<CareerBank['writingStyle']>> | null;
-  contact: Marked<NonNullable<CareerBank['contact']>> | null;
-}
+} & BankItems<{
+  id: string;
+  hidden: boolean;
+  source: ItemSource;
+  overrideId: string | null;
+  /** A replacement made against an older revision than the item's current one. */
+  stale: boolean;
+}>;
 
 /**
- * What one Target sees: the Career bank without its own hidden items, minus the Target's hides,
+ * What one Target sees: the Career bank without its own hidden items, minus the Target hides,
  * plus its replacements and additions. Pure. `latestRevision` maps an item id to its newest revision id.
  */
 export function resolveCareerBank(
@@ -79,10 +73,10 @@ export function resolveCareerBank(
   const adds = overrides
     .filter((o) => o.action === 'add' && o.value !== null)
     .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
-  const addsOf = (kind: OverrideItemKind, parentId: string | null) =>
+  const addsOf = (kind: CareerItemKind, parentId: string | null) =>
     adds.filter((o) => o.itemKind === kind && o.parentId === parentId);
-  const added = <T extends Item>(o: CareerOverride, parentHidden = false): Marked<T> => ({
-    ...(o.value as unknown as T),
+  const added = (o: CareerOverride, parentHidden = false): Marked<Node> => ({
+    ...o.value,
     id: o.id,
     hidden: parentHidden,
     source: parentHidden ? 'hidden' : 'added',
@@ -90,7 +84,7 @@ export function resolveCareerBank(
     stale: false,
   });
 
-  const mark = <T extends Item>(item: T, parentHidden = false): Marked<T> => {
+  const mark = (item: Node, parentHidden = false): Marked<Node> => {
     const hide = hides.get(item.id);
     if (hide || parentHidden) {
       return {
@@ -104,7 +98,7 @@ export function resolveCareerBank(
     const replace = replaces.get(item.id);
     if (replace?.value) {
       return {
-        ...(replace.value as unknown as T),
+        ...replace.value,
         id: item.id,
         hidden: false,
         source: 'replaced',
@@ -115,43 +109,43 @@ export function resolveCareerBank(
     }
     return { ...item, source: 'inherited', overrideId: null, stale: false };
   };
-  const shown = <T extends Item>(items: readonly T[]) => items.filter((i) => !i.hidden);
+  const shown = (items: readonly Node[]) => items.filter((i) => !i.hidden);
 
-  return {
-    masterDocuments: bank.masterDocuments,
-    workExperiences: [
-      ...shown(bank.workExperiences).map((we) => {
-        const marked = mark(we);
-        const hidden = marked.source === 'hidden';
-        return {
-          ...marked,
-          points: [
-            ...shown(we.points).map((p) => mark(p, hidden)),
-            ...addsOf('experience_point', we.id).map((o) => added<EP>(o, hidden)),
-          ],
-        };
-      }),
-      ...addsOf('work_experience', null).map((o) => ({
-        ...added<WE>(o),
-        points: addsOf('experience_point', o.id).map((p) => added<EP>(p)),
-      })),
-    ],
-    resumeEntries: [
-      ...shown(bank.resumeEntries).map((e) => mark(e)),
-      ...addsOf('resume_entry', null).map((o) => added<RE>(o)),
-    ],
-    coverLetterOutline: shown(bank.coverLetterOutline).map((s) => {
-      const marked = mark(s);
-      const hidden = marked.source === 'hidden';
-      return {
-        ...marked,
-        paragraphs: [
-          ...shown(s.paragraphs).map((p) => mark(p, hidden)),
-          ...addsOf('cover_letter_paragraph', s.id).map((o) => added<CLP>(o, hidden)),
-        ],
-      };
-    }),
-    writingStyle: bank.writingStyle ? mark(bank.writingStyle) : null,
-    contact: bank.contact ? mark(bank.contact) : null,
+  // One nesting level: each child kind sits under its parent's key, Target additions after the Career bank items.
+  const withChildren = (
+    kind: CareerItemKind,
+    marked: Marked<Node>,
+    item: Node | null,
+    hidden: boolean,
+  ): Marked<Node> => {
+    const out: Marked<Node> = { ...marked };
+    for (const c of childKindsOf(kind)) {
+      const key = CAREER_KINDS[c].key;
+      const own = item ? shown((item[key] as Node[] | undefined) ?? []) : [];
+      out[key] = [
+        ...own.map((p) => mark(p, hidden)),
+        ...addsOf(c, marked.id).map((o) => added(o, hidden)),
+      ];
+    }
+    return out;
   };
+
+  const out: Record<string, unknown> = { masterDocuments: bank.masterDocuments };
+  const items = bank as unknown as Record<string, unknown>;
+  for (const kind of TOP_KINDS) {
+    const key = CAREER_KINDS[kind].key;
+    if (CAREER_KINDS[kind].singleton) {
+      const one = items[key] as Node | null;
+      out[key] = one ? mark(one) : null;
+      continue;
+    }
+    out[key] = [
+      ...shown(items[key] as Node[]).map((item) => {
+        const marked = mark(item);
+        return withChildren(kind, marked, item, marked.source === 'hidden');
+      }),
+      ...addsOf(kind, null).map((o) => withChildren(kind, added(o), null, false)),
+    ];
+  }
+  return out as TargetCareerBank;
 }

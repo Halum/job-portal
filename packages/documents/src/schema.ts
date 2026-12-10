@@ -15,6 +15,13 @@ import {
 } from 'drizzle-orm/pg-core';
 
 import type { PacketSources } from './packets';
+import {
+  CAREER_ITEM_KINDS,
+  OVERRIDE_ITEM_KINDS,
+  SINGLETON_KINDS,
+  type CareerItemKind,
+  type OverrideItemKind,
+} from './registry';
 
 /** Each module owns one Postgres schema; no other module queries it. */
 export const documentsSchema = pgSchema('documents');
@@ -32,19 +39,13 @@ export type StoredFileKind = FileKind | PacketFileKind;
 export const MASTER_KINDS = ['master_resume', 'master_cover_letter'] as const;
 export type MasterKind = (typeof MASTER_KINDS)[number];
 
-/** Kinds with exactly one item per user: a write to them updates it. */
-export const SINGLETON_KINDS: readonly CareerItemKind[] = ['writing_style', 'contact'];
-
-export const CAREER_ITEM_KINDS = [
-  'work_experience',
-  'experience_point',
-  'resume_entry',
-  'outline_section',
-  'cover_letter_paragraph',
-  'writing_style',
-  'contact',
-] as const;
-export type CareerItemKind = (typeof CAREER_ITEM_KINDS)[number];
+export {
+  CAREER_ITEM_KINDS,
+  OVERRIDE_ITEM_KINDS,
+  SINGLETON_KINDS,
+  type CareerItemKind,
+  type OverrideItemKind,
+} from './registry';
 
 /** What a revision is about: a Career bank item kind, or a Career bank override. */
 export const REVISION_ITEM_KINDS = [...CAREER_ITEM_KINDS, 'override'] as const;
@@ -52,14 +53,6 @@ export type RevisionItemKind = (typeof REVISION_ITEM_KINDS)[number];
 
 export const OVERRIDE_ACTIONS = ['hide', 'replace', 'add'] as const;
 export type OverrideAction = (typeof OVERRIDE_ACTIONS)[number];
-
-export const OVERRIDE_ITEM_KINDS = [
-  'work_experience',
-  'experience_point',
-  'resume_entry',
-  'cover_letter_paragraph',
-] as const;
-export type OverrideItemKind = (typeof OVERRIDE_ITEM_KINDS)[number];
 
 export const REVISION_REASONS = [
   'import',

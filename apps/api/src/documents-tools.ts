@@ -12,15 +12,13 @@ import {
   REVISION_REASONS,
   MASTER_KINDS,
   REVISION_ACTORS,
+  CAREER_KINDS,
+  TOP_KINDS,
   careerBankImport,
-  contactValue,
+  childKindsOf,
+  parentsOf,
   savePacketInput,
-  coverLetterParagraphValue,
-  experiencePointValue,
-  outlineSectionValue,
-  resumeEntryValue,
-  workExperienceValue,
-  writingStyleValue,
+  type CareerItemKind,
   type CareerItem,
   type CareerOverride,
   type Documents,
@@ -47,25 +45,62 @@ const stored = z.object({
   stale: z.boolean().optional(),
 });
 
+/** One item of a kind with the stored markers, its children under their keys. */
+const itemShape = (kind: CareerItemKind): z.ZodType => {
+  const { schema } = CAREER_KINDS[kind];
+  const children = Object.fromEntries(
+    childKindsOf(kind).map((c) => [CAREER_KINDS[c].key, z.array(itemShape(c))]),
+  );
+  return schema instanceof z.ZodObject
+    ? stored.extend(schema.shape).extend(children)
+    : stored.and(schema);
+};
+
 const careerBankOut = {
   masterDocuments: z.object({
     masterResume: fileOut.nullable(),
     masterCoverLetter: fileOut.nullable(),
   }),
-  workExperiences: z.array(
-    stored.extend(workExperienceValue.shape).extend({
-      points: z.array(stored.extend(experiencePointValue.shape)),
-    }),
+  ...Object.fromEntries(
+    TOP_KINDS.map((k) => [
+      CAREER_KINDS[k].key,
+      CAREER_KINDS[k].singleton ? itemShape(k).nullable() : z.array(itemShape(k)),
+    ]),
   ),
-  resumeEntries: z.array(stored.and(resumeEntryValue)),
-  coverLetterOutline: z.array(
-    stored.extend(outlineSectionValue.shape).extend({
-      paragraphs: z.array(stored.extend(coverLetterParagraphValue.shape)),
-    }),
-  ),
-  writingStyle: stored.extend(writingStyleValue.shape).nullable(),
-  contact: stored.extend(contactValue.shape).nullable(),
 };
+
+/** "a, b or c" */
+const orList = (words: readonly string[]) =>
+  words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words.at(-1) ?? ''}`;
+const overridable = TOP_KINDS.flatMap((k) => [k, ...childKindsOf(k)]).filter(
+  (k) => CAREER_KINDS[k].overridable,
+);
+
+/** The parts of a Career bank, one per top-level kind with its children, as save_career_bank and get_career_bank name them. */
+const bankParts = (withValues: boolean) =>
+  TOP_KINDS.map((k) => {
+    const { key, label, description, singleton } = CAREER_KINDS[k];
+    const value = withValues ? ` ${description}` : '';
+    if (singleton) return `${key} (the ${label}${withValues ? value : ', null when not set yet'})`;
+    const children = childKindsOf(k).map((c) => {
+      const child = CAREER_KINDS[c];
+      return `, each with ${child.key}: ${child.label} items${withValues ? ` ${child.description}` : ''}`;
+    });
+    return `${key} (${label} items${value}${children.join('')})`;
+  }).join('; ');
+
+/** Each kind with its value, for upsert_career_item. */
+const kindValues = TOP_KINDS.flatMap((k) => [k, ...childKindsOf(k)])
+  .map((k) => {
+    const { description, singleton } = CAREER_KINDS[k];
+    const parents = parentsOf(k);
+    const parent =
+      parents.length > 0
+        ? ` with parentId = its ${orList(parents.map((p) => CAREER_KINDS[p].label))}`
+        : '';
+    return `${k} ${description}${parent}${singleton ? ' (one per user, edited in place)' : ''}`;
+  })
+  .join('; ');
 
 const overrideOut = {
   override: z.object({
@@ -163,8 +198,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'save_career_bank',
     {
-      description:
-        "Import a reviewed parse of the Master resume and Master cover letter: Work experiences (role, organisation, start, end or null while current, place) with Experience points (text, skills); resumeEntries (kind education, skill, language or certificate, with that kind's fields); coverLetterOutline (sections in the user's order, each with paragraphs: text, themes, skills); writingStyle; contact (name, address, phone, email, links, photoFileId of an uploaded photo or null). Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.",
+      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(true)}. Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
       inputSchema: careerBankImport.shape,
       outputSchema: {
         workExperiences: z.number(),
@@ -188,8 +222,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'get_career_bank',
     {
-      description:
-        'Read the whole Career bank: the current Master files, Work experiences each with Experience points, Resume entries, the Cover letter outline sections each with paragraphs, the Writing style profile and the contact details (null when not set yet). Hidden items are included with hidden true. With targetId it returns what that Target sees instead: the Career bank items that are not hidden there, minus the Target hides, with the Target replacements and Target-only additions, every item marked source inherited, replaced, added or hidden (hidden ones are the Target hides and what hangs under them; use only the others), overrideId for the ones an override made, and stale true on a replacement made against an older version of the item than the Career bank has now (tell the user the Career bank version changed and offer to update the Target). An unknown or foreign targetId is refused.',
+      description: `Read the whole Career bank: the current Master files (masterDocuments), then ${bankParts(false)}. Hidden items are included with hidden true. With targetId it returns what that Target sees instead: the Career bank items that are not hidden there, minus the Target hides, with the Target replacements and Target-only additions, every item marked source inherited, replaced, added or hidden (hidden ones are the Target hides and what hangs under them; use only the others), overrideId for the ones an override made, and stale true on a replacement made against an older version of the item than the Career bank has now (tell the user the Career bank version changed and offer to update the Target). An unknown or foreign targetId is refused.`,
       inputSchema: { targetId: z.uuid().optional() },
       outputSchema: careerBankOut,
     },
@@ -203,20 +236,17 @@ export function registerDocumentsTools(
       } catch (err) {
         return failed(err, 'get_career_bank');
       }
+      const { masterDocuments, ...items } = bank;
       return ok({
         masterDocuments: {
-          masterResume: bank.masterDocuments.masterResume
-            ? fileJson(bank.masterDocuments.masterResume)
+          masterResume: masterDocuments.masterResume
+            ? fileJson(masterDocuments.masterResume)
             : null,
-          masterCoverLetter: bank.masterDocuments.masterCoverLetter
-            ? fileJson(bank.masterDocuments.masterCoverLetter)
+          masterCoverLetter: masterDocuments.masterCoverLetter
+            ? fileJson(masterDocuments.masterCoverLetter)
             : null,
         },
-        workExperiences: bank.workExperiences,
-        resumeEntries: bank.resumeEntries,
-        coverLetterOutline: bank.coverLetterOutline,
-        writingStyle: bank.writingStyle,
-        contact: bank.contact,
+        ...items,
       });
     },
   );
@@ -226,8 +256,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'upsert_career_item',
     {
-      description:
-        "Add or edit one Career bank item. itemKind and its value: work_experience {role, organisation, start, end|null, place|null}; experience_point {text, skills} with parentId = its Work experience; resume_entry {kind: education|skill|language|certificate, ...fields of that kind}; outline_section {name}; cover_letter_paragraph {text, themes, skills} with parentId = its outline section; writing_style {tone, sentenceNotes, wordsUsed, wordsAvoided, salutation, signOff} (one per user, edited in place); contact {name, address, phone, email, links, photoFileId|null} (one per user; photoFileId is an uploaded photo). Pass itemId to edit, leave it out to add. An edit replaces the whole value. Every call records a Career bank revision with the reason you give. Another user's or unknown ids are refused.",
+      description: `Add or edit one Career bank item. itemKind and its value: ${kindValues}. Pass itemId to edit, leave it out to add. An edit replaces the whole value. Every call records a Career bank revision with the reason you give. Another user's or unknown ids are refused.`,
       inputSchema: {
         itemKind: z.enum(CAREER_ITEM_KINDS),
         itemId: z.uuid().optional(),
@@ -284,8 +313,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'set_career_override',
     {
-      description:
-        "Change the Career bank for one Target only (a Career bank override). action hide: itemId of a Work experience, Experience point, Resume entry or Cover letter paragraph. action replace: itemId plus value, the whole new item value in the item's own shape (same as upsert_career_item). action add: itemKind (work_experience, experience_point, resume_entry or cover_letter_paragraph), value, and parentId for an Experience point (a Work experience: a Career bank one or one this Target added) or a Cover letter paragraph (an outline section); pass overrideId to edit an item the Target added. Setting an item again changes its hide or replace in place. Every call records a Career bank revision of item kind override with the reason you give (list_career_revisions with the override id). A replace remembers the item's current version, so a later Career bank edit of that item shows the replacement as stale in get_career_bank. Unknown or foreign Target and item ids are refused.",
+      description: `Change the Career bank for one Target only (a Career bank override). action hide: itemId of a ${orList(overridable.map((k) => CAREER_KINDS[k].label))}. action replace: itemId plus value, the whole new item value in the item's own shape (same as upsert_career_item). action add: itemKind (${orList(overridable)}), value, and parentId for a kind that has a parent (a Career bank item of a parent kind, or one this Target added), as upsert_career_item says; pass overrideId to edit an item the Target added. Setting an item again changes its hide or replace in place. Every call records a Career bank revision of item kind override with the reason you give (list_career_revisions with the override id). A replace remembers the item's current version, so a later Career bank edit of that item shows the replacement as stale in get_career_bank. Unknown or foreign Target and item ids are refused.`,
       inputSchema: {
         targetId: z.uuid(),
         action: z.enum(OVERRIDE_ACTIONS),

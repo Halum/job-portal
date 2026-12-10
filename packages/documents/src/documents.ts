@@ -10,7 +10,6 @@ import {
   fileBytes,
   files,
   masterDocuments,
-  SINGLETON_KINDS,
   type CareerItemKind,
   type FileKind,
   type MasterKind,
@@ -20,7 +19,21 @@ import {
   type RevisionReason,
 } from './schema';
 import {
+  CAREER_KINDS,
   OVERRIDE_ITEM_KINDS,
+  TOP_KINDS,
+  childKindsOf,
+  contactValue,
+  coverLetterParagraphValue,
+  experiencePointValue,
+  outlineSectionValue,
+  parentsOf,
+  resumeEntryValue,
+  workExperienceValue,
+  writingStyleValue,
+  type BankItems,
+} from './registry';
+import {
   resolveCareerBank,
   type CareerOverride,
   type OverrideAction,
@@ -29,6 +42,7 @@ import {
 } from './resolve';
 
 export { FILE_KINDS, MASTER_KINDS, type FileKind, type MasterKind } from './schema';
+export * from './registry';
 export {
   CAREER_ITEM_KINDS,
   REVISION_ACTORS,
@@ -42,142 +56,24 @@ export {
 /** The upload limit, per file. The route enforces it before it reads the whole body. */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
-/** Caps on the Career bank: text lengths and list sizes, enforced at the MCP boundary and on import. */
-export const CAREER_LIMITS = {
-  text: 1000,
-  short: 200,
-  labelLength: 60,
-  labels: 20,
-  points: 50,
-  experiences: 50,
-  entries: 100,
-  sections: 20,
-  paragraphs: 20,
-  words: 50,
-  links: 10,
-};
-
-const partialDate = z
-  .string()
-  .regex(/^\d{4}(-\d{2}(-\d{2})?)?$/, 'use YYYY, YYYY-MM or YYYY-MM-DD');
-
-/** The stored value of a Work experience. */
-export const workExperienceValue = z.object({
-  role: z.string().min(1).max(CAREER_LIMITS.short),
-  organisation: z.string().min(1).max(CAREER_LIMITS.short),
-  start: partialDate,
-  end: partialDate.nullable().describe('null while the role is current'),
-  place: z.string().max(CAREER_LIMITS.short).nullable(),
-});
-export type WorkExperienceValue = z.infer<typeof workExperienceValue>;
-
-/** The stored value of an Experience point; skills are its labels. */
-export const experiencePointValue = z.object({
-  text: z.string().min(1).max(CAREER_LIMITS.text),
-  skills: z.array(z.string().min(1).max(CAREER_LIMITS.labelLength)).max(CAREER_LIMITS.labels),
-});
-export type ExperiencePointValue = z.infer<typeof experiencePointValue>;
-
-const short = z.string().min(1).max(CAREER_LIMITS.short);
-const label = z.string().min(1).max(CAREER_LIMITS.labelLength);
-
-/** The stored value of a Resume entry; the fields depend on its kind. */
-export const resumeEntryValue = z.discriminatedUnion('kind', [
-  z.object({
-    kind: z.literal('education'),
-    institution: short,
-    degree: short,
-    start: partialDate.nullable(),
-    end: partialDate.nullable(),
-    place: short.nullable(),
-  }),
-  z.object({ kind: z.literal('skill'), name: short }),
-  z.object({ kind: z.literal('language'), name: short, level: short.nullable() }),
-  z.object({
-    kind: z.literal('certificate'),
-    name: short,
-    issuer: short.nullable(),
-    date: partialDate.nullable(),
-  }),
-]);
-export type ResumeEntryValue = z.infer<typeof resumeEntryValue>;
-
-/** The stored value of a Cover letter outline section. */
-export const outlineSectionValue = z.object({ name: short });
-export type OutlineSectionValue = z.infer<typeof outlineSectionValue>;
-
-/** The stored value of a Cover letter paragraph; themes and skills are its labels. */
-export const coverLetterParagraphValue = z.object({
-  text: z.string().min(1).max(CAREER_LIMITS.text),
-  themes: z.array(label).max(CAREER_LIMITS.labels),
-  skills: z.array(label).max(CAREER_LIMITS.labels),
-});
-export type CoverLetterParagraphValue = z.infer<typeof coverLetterParagraphValue>;
-
-/** The Writing style profile, one per user. */
-export const writingStyleValue = z.object({
-  tone: short,
-  sentenceNotes: z.string().min(1).max(CAREER_LIMITS.text),
-  wordsUsed: z.array(label).max(CAREER_LIMITS.words),
-  wordsAvoided: z.array(label).max(CAREER_LIMITS.words),
-  salutation: short,
-  signOff: short,
-});
-export type WritingStyleValue = z.infer<typeof writingStyleValue>;
-
-/** The contact details, one set per user; the photo is an uploaded file id of kind photo. */
-export const contactValue = z.object({
-  name: short,
-  address: short.nullable(),
-  phone: short.nullable(),
-  email: short.nullable(),
-  links: z
-    .array(
-      z
-        .string()
-        .regex(/^https?:\/\/\S+$/, 'use an http or https link')
-        .max(300),
-    )
-    .max(CAREER_LIMITS.links),
-  photoFileId: z.uuid().nullable(),
-});
-export type ContactValue = z.infer<typeof contactValue>;
-
-/** One zod schema per item kind: the import, every edit and a restore parse with it, and `getCareerBank` parses stored values with it. */
-const VALUE_SCHEMAS: Record<CareerItemKind, z.ZodType> = {
-  work_experience: workExperienceValue,
-  experience_point: experiencePointValue,
-  resume_entry: resumeEntryValue,
-  outline_section: outlineSectionValue,
-  cover_letter_paragraph: coverLetterParagraphValue,
-  writing_style: writingStyleValue,
-  contact: contactValue,
-};
-
-/** Kinds that sit under a parent item, and the kind that parent must be. */
-const PARENT_KIND: Partial<Record<CareerItemKind, CareerItemKind>> = {
-  experience_point: 'work_experience',
-  cover_letter_paragraph: 'outline_section',
-};
-
 /** A reviewed parse of the Master resume and Master cover letter. Every part is optional, but not all of them. */
 export const careerBankImport = z.object({
   workExperiences: z
     .array(
       workExperienceValue.extend({
-        points: z.array(experiencePointValue).max(CAREER_LIMITS.points),
+        points: z.array(experiencePointValue).max(CAREER_KINDS.experience_point.cap),
       }),
     )
-    .max(CAREER_LIMITS.experiences)
+    .max(CAREER_KINDS.work_experience.cap)
     .default([]),
-  resumeEntries: z.array(resumeEntryValue).max(CAREER_LIMITS.entries).default([]),
+  resumeEntries: z.array(resumeEntryValue).max(CAREER_KINDS.resume_entry.cap).default([]),
   coverLetterOutline: z
     .array(
       outlineSectionValue.extend({
-        paragraphs: z.array(coverLetterParagraphValue).max(CAREER_LIMITS.paragraphs),
+        paragraphs: z.array(coverLetterParagraphValue).max(CAREER_KINDS.cover_letter_paragraph.cap),
       }),
     )
-    .max(CAREER_LIMITS.sections)
+    .max(CAREER_KINDS.outline_section.cap)
     .default([]),
   writingStyle: writingStyleValue.optional(),
   contact: contactValue.optional(),
@@ -261,18 +157,9 @@ const infoColumns = {
   createdAt: files.createdAt,
 };
 
-type Stored<T> = T & { id: string; hidden: boolean };
-
-export interface CareerBank {
+export type CareerBank = {
   masterDocuments: { masterResume: FileInfo | null; masterCoverLetter: FileInfo | null };
-  workExperiences: (Stored<WorkExperienceValue> & { points: Stored<ExperiencePointValue>[] })[];
-  resumeEntries: Stored<ResumeEntryValue>[];
-  coverLetterOutline: (Stored<OutlineSectionValue> & {
-    paragraphs: Stored<CoverLetterParagraphValue>[];
-  })[];
-  writingStyle: Stored<WritingStyleValue> | null;
-  contact: Stored<ContactValue> | null;
-}
+} & BankItems<{ id: string; hidden: boolean }>;
 
 /** One stored Career bank item as the write calls return it. */
 export interface CareerItem {
@@ -385,6 +272,9 @@ type Tx = Parameters<Parameters<Db['transaction']>[0]>[0];
 
 const NOT_FOUND = 'no such Career bank item';
 
+const needsParent = (kind: CareerItemKind) =>
+  `a ${kind} needs a parentId (a ${parentsOf(kind).join(' or ')})`;
+
 const itemColumns = {
   id: careerItems.id,
   kind: careerItems.kind,
@@ -394,14 +284,14 @@ const itemColumns = {
 };
 
 function parseValue(kind: CareerItemKind, raw: unknown): Record<string, unknown> {
-  const parsed = VALUE_SCHEMAS[kind].safeParse(raw);
+  const parsed = CAREER_KINDS[kind].schema.safeParse(raw);
   if (!parsed.success) {
     throw new DocumentsError(
       'invalid_argument',
       `invalid ${kind}: ${z.prettifyError(parsed.error)}`,
     );
   }
-  return parsed.data as Record<string, unknown>;
+  return parsed.data;
 }
 
 /** One write at a time per user, so positions continue without gaps or duplicates. */
@@ -599,7 +489,7 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
     }
   };
 
-  /** The parent of an added item: a Career bank item of the right kind, or a Work experience this Target added. */
+  /** The parent of an added item: a Career bank item of a parent kind, or an item of a parent kind this Target added. */
   async function checkParent(
     tx: Tx,
     userId: string,
@@ -607,15 +497,15 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
     kind: OverrideItemKind,
     parentId: string | undefined,
   ): Promise<string | null> {
-    const parentKind = PARENT_KIND[kind];
-    if (parentKind === undefined) {
+    const parents = parentsOf(kind);
+    if (parents.length === 0) {
       if (parentId !== undefined) {
         throw new DocumentsError('invalid_argument', `a ${kind} has no parent`);
       }
       return null;
     }
     if (parentId === undefined) {
-      throw new DocumentsError('invalid_argument', `a ${kind} needs a parentId (a ${parentKind})`);
+      throw new DocumentsError('invalid_argument', needsParent(kind));
     }
     const [item] = await tx
       .select(itemColumns)
@@ -624,7 +514,7 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
         and(
           eq(careerItems.id, parentId),
           eq(careerItems.userId, userId),
-          eq(careerItems.kind, parentKind),
+          inArray(careerItems.kind, [...parents]),
         ),
       );
     if (item) {
@@ -633,21 +523,23 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
       }
       return item.id;
     }
-    if (parentKind === 'work_experience') {
-      const [own] = await tx
-        .select({ id: careerOverrides.id })
-        .from(careerOverrides)
-        .where(
-          and(
-            eq(careerOverrides.id, parentId),
-            eq(careerOverrides.userId, userId),
-            eq(careerOverrides.targetId, targetId),
-            eq(careerOverrides.action, 'add'),
-            eq(careerOverrides.itemKind, 'work_experience'),
+    // A parent this Target added itself (only an overridable kind can be added).
+    const [own] = await tx
+      .select({ id: careerOverrides.id })
+      .from(careerOverrides)
+      .where(
+        and(
+          eq(careerOverrides.id, parentId),
+          eq(careerOverrides.userId, userId),
+          eq(careerOverrides.targetId, targetId),
+          eq(careerOverrides.action, 'add'),
+          inArray(
+            careerOverrides.itemKind,
+            OVERRIDE_ITEM_KINDS.filter((k) => parents.includes(k)),
           ),
-        );
-      if (own) return own.id;
-    }
+        ),
+      );
+    if (own) return own.id;
     throw new DocumentsError('not_found', NOT_FOUND);
   }
 
@@ -795,24 +687,21 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
             input.actor,
           );
         }
-        if (SINGLETON_KINDS.includes(kind)) {
+        if (CAREER_KINDS[kind].singleton) {
           return writeSingleton(tx, userId, kind, value, input.reason, input.actor);
         }
-        const parentKind = PARENT_KIND[kind];
-        if (parentKind === undefined) {
+        const parents = parentsOf(kind);
+        if (parents.length === 0) {
           if (input.parentId !== undefined) {
             throw new DocumentsError('invalid_argument', `a ${kind} has no parent`);
           }
           return insertItem(tx, userId, kind, null, value, input.reason, input.actor);
         }
         if (input.parentId === undefined) {
-          throw new DocumentsError(
-            'invalid_argument',
-            `a ${kind} needs a parentId (a ${parentKind})`,
-          );
+          throw new DocumentsError('invalid_argument', needsParent(kind));
         }
         const parent = await ownedItem(tx, userId, input.parentId);
-        if (parent.kind !== parentKind) throw new DocumentsError('not_found', NOT_FOUND);
+        if (!parents.includes(parent.kind)) throw new DocumentsError('not_found', NOT_FOUND);
         if (parent.hidden) {
           throw new DocumentsError('invalid_argument', 'the parent is hidden, restore it first');
         }
@@ -824,7 +713,7 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
       return db.transaction(async (tx) => {
         await lockUser(tx, userId);
         const item = await ownedItem(tx, userId, itemId);
-        if (SINGLETON_KINDS.includes(item.kind)) {
+        if (CAREER_KINDS[item.kind].singleton) {
           throw new DocumentsError(
             'invalid_argument',
             `a ${item.kind} cannot be hidden, edit it instead`,
@@ -882,37 +771,28 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
       ]);
       const infoOf = (kind: MasterKind): FileInfo | null =>
         masters.find((x) => x.kind === kind) ?? null;
-      const ofKind = (kind: CareerItemKind) => items.filter((i) => i.kind === kind);
-      const under = (parentId: string, kind: CareerItemKind) =>
+      const ofKind = (kind: CareerItemKind, parentId: string | null) =>
         items.filter((i) => i.kind === kind && i.parentId === parentId);
-      const stored = <T extends object>(schema: z.ZodType<T>, i: (typeof items)[number]) => ({
+      // Every stored value is parsed with its kind's schema; children sit under their parent's key.
+      const node = (i: (typeof items)[number]): Record<string, unknown> => ({
         id: i.id,
         hidden: i.hidden,
-        ...schema.parse(i.value),
+        ...CAREER_KINDS[i.kind].schema.parse(i.value),
+        ...Object.fromEntries(
+          childKindsOf(i.kind).map((c) => [CAREER_KINDS[c].key, ofKind(c, i.id).map(node)]),
+        ),
       });
-      const single = <T extends object>(kind: CareerItemKind, schema: z.ZodType<T>) => {
-        const i = ofKind(kind)[0];
-        return i ? stored(schema, i) : null;
-      };
-      return {
+      const bank: Record<string, unknown> = {
         masterDocuments: {
           masterResume: infoOf('master_resume'),
           masterCoverLetter: infoOf('master_cover_letter'),
         },
-        workExperiences: ofKind('work_experience').map((we) => ({
-          ...stored(workExperienceValue, we),
-          points: under(we.id, 'experience_point').map((p) => stored(experiencePointValue, p)),
-        })),
-        resumeEntries: ofKind('resume_entry').map((e) => stored(resumeEntryValue, e)),
-        coverLetterOutline: ofKind('outline_section').map((s) => ({
-          ...stored(outlineSectionValue, s),
-          paragraphs: under(s.id, 'cover_letter_paragraph').map((p) =>
-            stored(coverLetterParagraphValue, p),
-          ),
-        })),
-        writingStyle: single('writing_style', writingStyleValue),
-        contact: single('contact', contactValue),
       };
+      for (const kind of TOP_KINDS) {
+        const nodes = ofKind(kind, null).map(node);
+        bank[CAREER_KINDS[kind].key] = CAREER_KINDS[kind].singleton ? (nodes[0] ?? null) : nodes;
+      }
+      return bank as CareerBank;
     },
 
     async listRevisions(userId, itemId) {
