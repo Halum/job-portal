@@ -44,11 +44,9 @@ import {
 export { FILE_KINDS, MASTER_KINDS, type FileKind, type MasterKind } from './schema';
 export * from './registry';
 export {
-  CAREER_ITEM_KINDS,
   REVISION_ACTORS,
   REVISION_ITEM_KINDS,
   REVISION_REASONS,
-  type CareerItemKind,
   type RevisionActor,
   type RevisionReason,
 } from './schema';
