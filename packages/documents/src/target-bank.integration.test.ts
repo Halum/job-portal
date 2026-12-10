@@ -110,6 +110,53 @@ describe('Target career banks through the Documents interface', () => {
     ]);
   });
 
+  it('hides, replaces and adds Interests for one Target only', async () => {
+    const user = '00000000-0000-4000-8000-000000000005';
+    const target = '00000000-0000-4000-8000-0000000000a5';
+    const own = createDocuments(handle.db, {
+      hasTarget: (userId, targetId) => Promise.resolve(userId === user && targetId === target),
+    });
+    const setFor = (input: Omit<Parameters<Documents['setOverride']>[1], 'reason' | 'actor'>) =>
+      own.setOverride(user, { reason: 'user_edit', actor: 'user', ...input });
+    await own.importCareerBank(
+      user,
+      {
+        workExperiences: [],
+        resumeEntries: [],
+        coverLetterOutline: [],
+        items: [
+          { kind: 'interest', value: { text: 'Schach' }, children: [] },
+          { kind: 'interest', value: { text: 'Radfahren' }, children: [] },
+        ],
+      },
+      'skill',
+    );
+    const [chess, bike] = (await own.getCareerBank(user)).interests;
+    await setFor({ targetId: target, action: 'hide', itemId: chess?.id });
+    await setFor({
+      targetId: target,
+      action: 'replace',
+      itemId: bike?.id,
+      value: { text: 'Radtouren durch Franken' },
+    });
+    const added = await setFor({
+      targetId: target,
+      action: 'add',
+      itemKind: 'interest',
+      value: { text: 'Imkerei' },
+    });
+    const seen = (await own.getTargetCareerBank(user, target)).interests;
+    expect(seen.map((i) => [i.id, i.source, i.text])).toEqual([
+      [chess?.id, 'hidden', 'Schach'],
+      [bike?.id, 'replaced', 'Radtouren durch Franken'],
+      [added.id, 'added', 'Imkerei'],
+    ]);
+    expect((await own.getCareerBank(user)).interests.map((i) => i.text)).toEqual([
+      'Schach',
+      'Radfahren',
+    ]);
+  });
+
   it('flags a replacement stale after the Career bank item changes, and a new set makes it current again', async () => {
     const job = await add(USER, 'work_experience', work);
     const p = await add(USER, 'experience_point', point('Alt'), job.id);

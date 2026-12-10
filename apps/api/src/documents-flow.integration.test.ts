@@ -87,6 +87,7 @@ describe('Documents flow end to end', () => {
     file: { id: string };
     override: { id: string };
     workExperiences: { id: string; points: Pt[] }[];
+    interests: { text: string; source?: string }[];
     coverLetterOutline: { paragraphs: Pt[] }[];
     packet: {
       version: number;
@@ -152,6 +153,7 @@ describe('Documents flow end to end', () => {
         links: [],
         photoFileId: null,
       },
+      items: [{ kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } }],
     });
 
     // 3. a Target that words one point its own way
@@ -172,6 +174,10 @@ describe('Documents flow end to end', () => {
 
     // 4. the Target view shows the replacement; save the packet from it
     const view = await call('get_career_bank', { targetId: target });
+    expect(bank.interests).toMatchObject([{ text: 'Kräuter im eigenen Garten ziehen' }]);
+    expect(view.interests).toMatchObject([
+      { text: 'Kräuter im eigenen Garten ziehen', source: 'inherited' },
+    ]);
     expect(view.workExperiences[0]?.points[0]).toMatchObject({
       source: 'replaced',
       overrideId: override.override.id,
