@@ -17,6 +17,7 @@ import {
   type CareerItemKind,
   type PacketFileKind,
 } from './schema';
+import { CAREER_KINDS, TOP_KINDS, childKindsOf } from './registry';
 import type { ItemSource, TargetCareerBank } from './resolve';
 
 // The sources of every line of a packet, named by the ids the Target career bank shows (get_career_bank with targetId):
@@ -177,17 +178,17 @@ function usableItems(bank: TargetCareerBank): Map<string, Usable> {
     if (item.hidden || item.source === 'hidden') return;
     usable.set(item.id, { kind, source: item.source, overrideId: item.overrideId });
   };
-  for (const we of bank.workExperiences) {
-    add('work_experience', we);
-    for (const p of we.points) add('experience_point', p);
+  type Node = Parameters<typeof add>[1] & Record<string, unknown>;
+  const items = bank as unknown as Record<string, Node | Node[] | null>;
+  for (const kind of TOP_KINDS) {
+    const got = items[CAREER_KINDS[kind].key];
+    for (const item of Array.isArray(got) ? got : got ? [got] : []) {
+      add(kind, item);
+      for (const c of childKindsOf(kind)) {
+        for (const child of item[CAREER_KINDS[c].key] as Node[]) add(c, child);
+      }
+    }
   }
-  for (const e of bank.resumeEntries) add('resume_entry', e);
-  for (const s of bank.coverLetterOutline) {
-    add('outline_section', s);
-    for (const p of s.paragraphs) add('cover_letter_paragraph', p);
-  }
-  if (bank.writingStyle) add('writing_style', bank.writingStyle);
-  if (bank.contact) add('contact', bank.contact);
   return usable;
 }
 
