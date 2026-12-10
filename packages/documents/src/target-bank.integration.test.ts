@@ -158,6 +158,78 @@ describe('Target career banks through the Documents interface', () => {
     ]);
   });
 
+  it('hides, replaces and adds Projects for one Target, points under a Target-added Project included', async () => {
+    const user = '00000000-0000-4000-8000-000000000008';
+    const target = '00000000-0000-4000-8000-0000000000a8';
+    const own = createDocuments(handle.db, {
+      hasTarget: (userId, targetId) => Promise.resolve(userId === user && targetId === target),
+    });
+    const setFor = (input: Omit<Parameters<Documents['setOverride']>[1], 'reason' | 'actor'>) =>
+      own.setOverride(user, { reason: 'user_edit', actor: 'user', ...input });
+    const project = (name: string) => ({ name, link: null, start: '2024', end: '2025' });
+    await own.importCareerBank(
+      user,
+      {
+        items: [
+          {
+            kind: 'project',
+            value: project('Brotzeitrechner'),
+            children: [{ kind: 'experience_point', value: point('Rechnete Teigmengen') }],
+          },
+          {
+            kind: 'project',
+            value: project('Kräuterkarte'),
+            children: [{ kind: 'experience_point', value: point('Kartierte 20 Kräuter') }],
+          },
+        ],
+      },
+      'skill',
+    );
+    const [bread, herbs] = (await own.getCareerBank(user)).projects;
+    await setFor({ targetId: target, action: 'hide', itemId: bread?.id });
+    await setFor({
+      targetId: target,
+      action: 'replace',
+      itemId: herbs?.id,
+      value: project('Kräuterkarte Franken'),
+    });
+    const added = await setFor({
+      targetId: target,
+      action: 'add',
+      itemKind: 'project',
+      value: project('Imkerkalender'),
+    });
+    const addedPoint = await setFor({
+      targetId: target,
+      action: 'add',
+      itemKind: 'experience_point',
+      parentId: added.id,
+      value: point('Plante 12 Völker'),
+    });
+    const seen = (await own.getTargetCareerBank(user, target)).projects;
+    expect(seen.map((p) => [p.id, p.source, p.name])).toEqual([
+      [bread?.id, 'hidden', 'Brotzeitrechner'],
+      [herbs?.id, 'replaced', 'Kräuterkarte Franken'],
+      [added.id, 'added', 'Imkerkalender'],
+    ]);
+    expect(seen.map((p) => p.points.map((x) => [x.text, x.source, x.hidden]))).toEqual([
+      [['Rechnete Teigmengen', 'hidden', true]],
+      [['Kartierte 20 Kräuter', 'inherited', false]],
+      [['Plante 12 Völker', 'added', false]],
+    ]);
+    expect(seen[2]?.points[0]?.id).toBe(addedPoint.id);
+    expect((await own.getCareerBank(user)).projects.map((p) => p.name)).toEqual([
+      'Brotzeitrechner',
+      'Kräuterkarte',
+    ]);
+    await own.clearOverride(user, added.id, 'user');
+    expect((await own.getTargetCareerBank(user, target)).projects.map((p) => p.id)).toEqual([
+      bread?.id,
+      herbs?.id,
+    ]);
+    expect(await code(own.clearOverride(user, addedPoint.id, 'user'))).toBe('not_found');
+  });
+
   it('flags a replacement stale after the Career bank item changes, and a new set makes it current again', async () => {
     const job = await add(USER, 'work_experience', work);
     const p = await add(USER, 'experience_point', point('Alt'), job.id);

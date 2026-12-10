@@ -11,6 +11,7 @@ export const CAREER_LIMITS = {
   entries: 100,
   sections: 20,
   interests: 50,
+  projects: 50,
   paragraphs: 20,
   words: 50,
   links: 10,
@@ -118,20 +119,18 @@ export const writingStyleValue = z.object({
 });
 export type WritingStyleValue = z.infer<typeof writingStyleValue>;
 
+const httpLink = z
+  .string()
+  .regex(/^https?:\/\/\S+$/, 'use an http or https link')
+  .max(300);
+
 /** The contact details, one set per user; the photo is an uploaded file id of kind photo. */
 export const contactValue = z.object({
   name: short,
   address: short.nullable(),
   phone: short.nullable(),
   email: short.nullable(),
-  links: z
-    .array(
-      z
-        .string()
-        .regex(/^https?:\/\/\S+$/, 'use an http or https link')
-        .max(300),
-    )
-    .max(CAREER_LIMITS.links),
+  links: z.array(httpLink).max(CAREER_LIMITS.links),
   photoFileId: z.uuid().nullable(),
   ...meta,
 });
@@ -143,6 +142,16 @@ export const interestValue = z.object({
   ...meta,
 });
 export type InterestValue = z.infer<typeof interestValue>;
+
+/** The stored value of a Project: one personal or study project; its Experience points sit under it. */
+export const projectValue = z.object({
+  name: short,
+  link: httpLink.nullable(),
+  start: partialDate.nullable(),
+  end: partialDate.nullable().describe('null with a start while the project is ongoing'),
+  ...meta,
+});
+export type ProjectValue = z.infer<typeof projectValue>;
 
 /** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
 interface KindSpec {
@@ -177,7 +186,7 @@ export const CAREER_KINDS = {
   },
   experience_point: {
     schema: experiencePointValue,
-    parents: ['work_experience'],
+    parents: ['work_experience', 'project'],
     singleton: false,
     overridable: true,
     cap: CAREER_LIMITS.points,
@@ -245,6 +254,16 @@ export const CAREER_KINDS = {
     key: 'interests',
     label: 'Interest',
     description: '{text}',
+  },
+  project: {
+    schema: projectValue,
+    parents: [],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.projects,
+    key: 'projects',
+    label: 'Project',
+    description: '{name, link|null, start|null, end|null: null with a start while ongoing}',
   },
 } as const satisfies Record<string, KindSpec>;
 

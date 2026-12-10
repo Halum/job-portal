@@ -358,7 +358,7 @@ export function registerDocumentsTools(
     'clear_career_override',
     {
       description:
-        'Remove one Career bank override (its overrideId is on the item in get_career_bank with a targetId, or in the answer of set_career_override), so the Target follows the Career bank again for that item. Points added under a removed Target-only Work experience go with it. Records a revision of item kind override with reason restore; what the override held stays in its history.',
+        'Remove one Career bank override (its overrideId is on the item in get_career_bank with a targetId, or in the answer of set_career_override), so the Target follows the Career bank again for that item. Points added under a removed Target-only Work experience or Project go with it. Records a revision of item kind override with reason restore; what the override held stays in its history.',
       inputSchema: { overrideId: z.uuid(), actor: actorIn },
       outputSchema: overrideOut,
     },

@@ -349,6 +349,75 @@ describe('Career bank items through the Documents interface', () => {
     });
   });
 
+  it('round-trips a Project with its points: generic import, read, edit, hide, history and restore', async () => {
+    const user = '00000000-0000-4000-8000-000000000007';
+    const project = {
+      name: 'Rezeptplaner',
+      link: 'https://example.invalid/rezepte',
+      start: '2025-12',
+      end: null,
+    };
+    const counts = await docs.importCareerBank(
+      user,
+      {
+        items: [
+          {
+            kind: 'project',
+            value: project,
+            children: [
+              { kind: 'experience_point', value: point('Plante 30 Wochenmenüs') },
+              { kind: 'experience_point', value: point('Schrieb die Einkaufsliste') },
+            ],
+          },
+        ],
+      },
+      'skill',
+    );
+    expect(counts.items).toEqual({ project: 1, experience_point: 2 });
+    const [stored] = (await docs.getCareerBank(user)).projects;
+    expect(stored).toMatchObject({ ...project, hidden: false, meta: defaults });
+    expect(stored?.points.map((p) => p.text)).toEqual([
+      'Plante 30 Wochenmenüs',
+      'Schrieb die Einkaufsliste',
+    ]);
+    const id = stored?.id ?? '';
+    const third = await add(user, 'experience_point', point('Teilte Rezepte'), id);
+    expect(third.parentId).toBe(id);
+    await docs.upsertItem(user, {
+      itemKind: 'project',
+      itemId: id,
+      value: { ...project, end: '2026-06' },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    expect(await code(add(user, 'project', { ...project, link: 'example.invalid' }))).toBe(
+      'invalid_argument',
+    );
+    expect(
+      await code(
+        docs.importCareerBank(
+          user,
+          { items: [{ kind: 'experience_point', value: point('lose') }] },
+          'skill',
+        ),
+      ),
+    ).toBe('invalid_argument');
+    await docs.hideItem(user, id, 'user');
+    const hidden = (await docs.getCareerBank(user)).projects[0];
+    expect(hidden).toMatchObject({ id, end: '2026-06', hidden: true });
+    expect(hidden?.points).toHaveLength(3);
+    expect(await code(add(user, 'experience_point', point('unter verstecktem'), id))).toBe(
+      'invalid_argument',
+    );
+    const history = await docs.listRevisions(user, id);
+    expect(history.map((r) => r.reason)).toEqual(['import', 'user_edit', 'hide']);
+    await docs.restoreItem(user, id, 'user', history[0]?.id);
+    expect((await docs.getCareerBank(user)).projects[0]).toMatchObject({
+      end: null,
+      hidden: false,
+    });
+  });
+
   it('refuses an import with nothing in it and writes import revisions for every kind', async () => {
     const user = '00000000-0000-4000-8000-000000000003';
     expect(

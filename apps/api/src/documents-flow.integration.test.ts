@@ -88,6 +88,7 @@ describe('Documents flow end to end', () => {
     override: { id: string };
     workExperiences: { id: string; points: Pt[] }[];
     interests: { text: string; source?: string }[];
+    projects: { name: string; points: Pt[] }[];
     resumeEntries: { id: string }[];
     coverLetterOutline: { paragraphs: Pt[] }[];
     packet: {
@@ -163,7 +164,19 @@ describe('Documents flow end to end', () => {
           meta: { onRequest: true, usageRule: 'nur für Küchenjobs', bankTags: ['group:kueche'] },
         },
       ],
-      items: [{ kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } }],
+      items: [
+        { kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } },
+        {
+          kind: 'project',
+          value: { name: 'Saisonkalender', link: null, start: '2025-12', end: null },
+          children: [
+            {
+              kind: 'experience_point',
+              value: { text: 'Ordnete 60 Gemüse den Monaten zu', skills: [] },
+            },
+          ],
+        },
+      ],
     });
 
     // 3. a Target that words one point its own way
@@ -188,6 +201,14 @@ describe('Documents flow end to end', () => {
       {
         text: 'Kräuter im eigenen Garten ziehen',
         meta: { onRequest: false, usageRule: null, bankTags: [] },
+      },
+    ]);
+    expect(view.projects).toMatchObject([
+      {
+        name: 'Saisonkalender',
+        end: null,
+        source: 'inherited',
+        points: [{ text: 'Ordnete 60 Gemüse den Monaten zu', source: 'inherited' }],
       },
     ]);
     const skill = view.resumeEntries[0];

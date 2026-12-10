@@ -52,9 +52,9 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Master document**: the file currently registered as the Master resume or the Master cover letter (`register_master_document`); older uploads of that kind are kept but no longer current.
 - **Photo**: the optional PNG or JPEG file for the user's contact details, uploaded like a Master document but never one.
 - **Master cover letter**: the one cover letter file the user uploads that shows how they write letters.
-- **Career bank**: the user's global resume and cover letter material, broken into Work experiences, Experience points, Resume entries, the Cover letter outline, Cover letter paragraphs, Interests, the Writing style profile and contact details.
+- **Career bank**: the user's global resume and cover letter material, broken into Work experiences, Experience points, Resume entries, the Cover letter outline, Cover letter paragraphs, Interests, Projects, the Writing style profile and contact details.
 - **Work experience**: one role at one organisation, with its dates and place.
-- **Experience point**: one achievement line inside a Work experience, labelled with the skills it shows.
+- **Experience point**: one achievement line inside a Work experience or a Project, labelled with the skills it shows.
 - **Resume entry**: one education, skill, language or certificate item in the Career bank.
 - **Skill level**: Advanced or Intermediate, on a skill Resume entry.
 - **Skill category**: the heading a skill is listed under.
@@ -64,6 +64,7 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Cover letter outline**: the user's own cover letter sections, in their order.
 - **Outline section**: one named section of the Cover letter outline (code and database name for it); a Cover letter paragraph belongs to one.
 - **Interest**: one interest line for the resume.
+- **Project**: one personal or study project, with its dates, link and its own Experience points.
 - **Cover letter paragraph**: one paragraph for a section of the Cover letter outline, labelled with its themes and skills.
 - **Writing style profile**: how the user writes: tone, sentence length, words used and avoided, salutation and sign-off.
 - **Target career bank**: one Target's view of the Career bank: everything inherited, changed only by Career bank overrides.

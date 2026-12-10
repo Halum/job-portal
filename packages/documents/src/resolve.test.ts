@@ -7,6 +7,8 @@ const WE = ID(1);
 const POINT_A = ID(2);
 const POINT_B = ID(3);
 const ENTRY = ID(4);
+const PROJECT = ID(5);
+const PROJECT_POINT = ID(6);
 
 const meta = { onRequest: false, usageRule: null, bankTags: [] };
 
@@ -49,6 +51,26 @@ const bank = (): CareerBank => ({
   writingStyle: null,
   contact: null,
   interests: [],
+  projects: [
+    {
+      id: PROJECT,
+      hidden: false,
+      name: 'Recipe planner',
+      link: 'https://example.invalid/recipes',
+      start: '2024-05',
+      end: null,
+      meta,
+      points: [
+        {
+          id: PROJECT_POINT,
+          hidden: false,
+          text: 'Built a meal planner',
+          skills: ['typescript'],
+          meta,
+        },
+      ],
+    },
+  ],
 });
 
 const override = (
@@ -209,6 +231,60 @@ describe('resolveCareerBank', () => {
       ['hidden', true],
       ['hidden', true],
     ]);
+  });
+
+  it('hides the points under a Project the Target hides, additions included', () => {
+    const view = resolveCareerBank(
+      bank(),
+      [
+        override({ id: ID(50), action: 'hide', itemKind: 'project', itemId: PROJECT }),
+        override({
+          id: ID(51),
+          action: 'add',
+          itemKind: 'experience_point',
+          parentId: PROJECT,
+          value: { text: 'Added under the project', skills: [] },
+        }),
+      ],
+      new Map(),
+    );
+    const project = view.projects[0];
+    expect(project).toMatchObject({ id: PROJECT, source: 'hidden', hidden: true });
+    expect(project?.points.map((p) => [p.id, p.source, p.hidden])).toEqual([
+      [PROJECT_POINT, 'hidden', true],
+      [ID(51), 'hidden', true],
+    ]);
+    expect(view.workExperiences[0]?.points.map((p) => p.source)).toEqual([
+      'inherited',
+      'inherited',
+    ]);
+  });
+
+  it('shows a Target-only Project with the points added under it', () => {
+    const view = resolveCareerBank(
+      bank(),
+      [
+        override({
+          id: ID(60),
+          action: 'add',
+          itemKind: 'project',
+          value: { name: 'Bread timer', link: null, start: '2023', end: '2023' },
+        }),
+        override({
+          id: ID(61),
+          action: 'add',
+          itemKind: 'experience_point',
+          parentId: ID(60),
+          value: { text: 'Timed 40 loaves', skills: [] },
+        }),
+      ],
+      new Map(),
+    );
+    expect(view.projects.map((p) => [p.id, p.source])).toEqual([
+      [PROJECT, 'inherited'],
+      [ID(60), 'added'],
+    ]);
+    expect(view.projects[1]?.points.map((p) => [p.id, p.source])).toEqual([[ID(61), 'added']]);
   });
 
   it('shows a Target-only Work experience with the points added under it', () => {
