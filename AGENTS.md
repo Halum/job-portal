@@ -1,6 +1,6 @@
 # Job automation
 
-Search and tracking system for job postings: sources are polled on a schedule, postings are deduplicated and scored against the user's Targets, and everything is driven through an MCP endpoint. Specs: GitHub issues #3 (search and tracking) and #20 (application documents). This repo is public: no personal data, no real search criteria, no secrets.
+Search and tracking system for job postings: sources are polled on a schedule, postings are deduplicated and scored against the user's Targets, and everything is driven through an MCP endpoint. Specs: GitHub issues #3 (search and tracking) and #20 (application documents). This repo is public: no personal data, no real search criteria, no secrets. That covers everything written to GitHub too: code, tests, fixtures, docs, commit messages, issues, issue comments and pull requests. No names, emails, addresses, phone numbers, employers, resume or cover-letter text, or local file paths; use invented examples and check the diff and the message before committing or posting.
 
 ## Branches
 
