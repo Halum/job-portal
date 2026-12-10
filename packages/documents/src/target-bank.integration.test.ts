@@ -426,6 +426,27 @@ describe('Target career banks through the Documents interface', () => {
     expect(view.interests).toMatchObject([{ source: 'added', text: 'Grillen', meta: defaults }]);
   });
 
+  it('refuses to hide, replace or add a Cover letter guide item for a Target', async () => {
+    const guide = { title: 'Format', text: 'Eine Seite, Absätze ohne Einzug.' };
+    const item = await add(USER, 'letter_guide', guide);
+    expect(await code(set(USER, { targetId: TARGET, action: 'hide', itemId: item.id }))).toBe(
+      'invalid_argument',
+    );
+    expect(
+      await code(set(USER, { targetId: TARGET, action: 'replace', itemId: item.id, value: guide })),
+    ).toBe('invalid_argument');
+    expect(
+      await code(
+        set(USER, {
+          targetId: TARGET,
+          action: 'add',
+          itemKind: 'letter_guide' as Parameters<Documents['setOverride']>[1]['itemKind'],
+          value: guide,
+        }),
+      ),
+    ).toBe('invalid_argument');
+  });
+
   it("refuses a foreign or unknown Target and another user's item or override", async () => {
     const job = await add(USER, 'work_experience', work);
     const p = await add(USER, 'experience_point', point('T'), job.id);

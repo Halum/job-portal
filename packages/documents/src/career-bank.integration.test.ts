@@ -145,7 +145,7 @@ describe('Career bank items through the Documents interface', () => {
     const first = before[0];
     if (!first) throw new Error('no revision');
     const restored = await docs.restoreItem(USER, p.id, 'user', first.id);
-    expect(restored.value).toEqual({ ...paragraph, meta: defaults });
+    expect(restored.value).toEqual({ ...paragraph, title: null, isDefault: false, meta: defaults });
     const after = await docs.listRevisions(USER, p.id);
     expect(after).toHaveLength(before.length + 1);
     expect(after.slice(0, before.length)).toEqual(before);
@@ -491,6 +491,89 @@ describe('Career bank items through the Documents interface', () => {
     await docs.restoreItem(user, id, 'user', history[0]?.id);
     expect((await docs.getCareerBank(user)).projects[0]).toMatchObject({
       end: null,
+      hidden: false,
+    });
+  });
+
+  it('keeps a Cover letter paragraph title and default flag and takes text up to 2000 characters', async () => {
+    const user = '00000000-0000-4000-8000-000000000008';
+    const long = 'a'.repeat(2000);
+    await docs.importCareerBank(
+      user,
+      {
+        coverLetterOutline: [
+          {
+            name: 'Warum jetzt',
+            paragraphs: [
+              { ...paragraph, text: long, title: 'Ruhiger Einstieg', isDefault: true },
+              paragraph,
+            ],
+          },
+        ],
+      },
+      'skill',
+    );
+    const [section] = (await docs.getCareerBank(user)).coverLetterOutline;
+    expect(section?.paragraphs.map((p) => [p.text.length, p.title, p.isDefault])).toEqual([
+      [2000, 'Ruhiger Einstieg', true],
+      [paragraph.text.length, null, false],
+    ]);
+    const sectionId = section?.id ?? '';
+    expect(
+      await code(
+        add(user, 'cover_letter_paragraph', { ...paragraph, text: `${long}a` }, sectionId),
+      ),
+    ).toBe('invalid_argument');
+    expect(
+      await code(add(user, 'cover_letter_paragraph', { ...paragraph, title: '' }, sectionId)),
+    ).toBe('invalid_argument');
+  });
+
+  it('round-trips the Cover letter guide in order: generic import, read, edit, hide, history and restore', async () => {
+    const user = '00000000-0000-4000-8000-000000000009';
+    const long = 'b'.repeat(4000);
+    const counts = await docs.importCareerBank(
+      user,
+      {
+        items: [
+          { kind: 'letter_guide', value: { title: 'Goldene Regeln', text: 'Kurz bleiben.' } },
+          { kind: 'letter_guide', value: { title: 'Vorlage A', text: long } },
+        ],
+      },
+      'skill',
+    );
+    expect(counts.items).toEqual({ letter_guide: 2 });
+    const guide = (await docs.getCareerBank(user)).letterGuide;
+    expect(guide.map((g) => [g.title, g.text.length, g.hidden])).toEqual([
+      ['Goldene Regeln', 13, false],
+      ['Vorlage A', 4000, false],
+    ]);
+    expect(guide[0]?.meta).toEqual(defaults);
+    const id = guide[0]?.id ?? '';
+    await docs.upsertItem(user, {
+      itemKind: 'letter_guide',
+      itemId: id,
+      value: { title: 'Goldene Regeln', text: 'Kurz und konkret bleiben.' },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    expect(await code(add(user, 'letter_guide', { title: 'Zu lang', text: `${long}b` }))).toBe(
+      'invalid_argument',
+    );
+    expect(await code(add(user, 'letter_guide', { title: '', text: 'ohne Titel' }))).toBe(
+      'invalid_argument',
+    );
+    await docs.hideItem(user, id, 'user');
+    expect((await docs.getCareerBank(user)).letterGuide[0]).toMatchObject({
+      id,
+      text: 'Kurz und konkret bleiben.',
+      hidden: true,
+    });
+    const history = await docs.listRevisions(user, id);
+    expect(history.map((r) => r.reason)).toEqual(['import', 'user_edit', 'hide']);
+    await docs.restoreItem(user, id, 'user', history[0]?.id);
+    expect((await docs.getCareerBank(user)).letterGuide[0]).toMatchObject({
+      text: 'Kurz bleiben.',
       hidden: false,
     });
   });
