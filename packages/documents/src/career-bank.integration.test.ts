@@ -304,6 +304,83 @@ describe('Career bank items through the Documents interface', () => {
     expect(await code(skill({}, 'expert'))).toBe('invalid_argument');
   });
 
+  it('reads contact details and an education entry stored before details and links unchanged', async () => {
+    const user = '00000000-0000-4000-8000-000000000008';
+    const education = {
+      kind: 'education',
+      institution: 'Musterhochschule',
+      degree: 'B.Sc. Beispiel',
+      start: '2018',
+      end: '2021',
+      place: null,
+    };
+    const rows = await handle.db
+      .insert(careerItems)
+      .values([
+        { userId: user, kind: 'contact', position: 0, value: contact },
+        { userId: user, kind: 'resume_entry', position: 0, value: education },
+      ])
+      .returning({ id: careerItems.id });
+    const bank = await docs.getCareerBank(user);
+    expect(bank.contact).toEqual({
+      id: rows[0]?.id,
+      hidden: false,
+      ...contact,
+      details: [],
+      meta: defaults,
+    });
+    expect(bank.resumeEntries).toEqual([
+      { id: rows[1]?.id, hidden: false, ...education, link: null, meta: defaults },
+    ]);
+  });
+
+  it('keeps contact detail rows and an education link, refuses them over their caps and refuses bare links', async () => {
+    const user = '00000000-0000-4000-8000-000000000009';
+    const detail = (n: number) => ({
+      label: `Weitere E-Mail ${String(n)}`,
+      value: `erika${String(n)}@example.invalid`,
+      note: n === 0 ? 'für Bewerbungen an Hochschulen' : null,
+    });
+    const details = Array.from({ length: 30 }, (_, i) => detail(i));
+    const saved = await add(user, 'contact', { ...contact, details });
+    expect(saved.value.details).toEqual(details);
+    expect((await docs.getCareerBank(user)).contact?.details).toEqual(details);
+
+    expect(
+      await code(add(user, 'contact', { ...contact, details: [...details, detail(30)] })),
+    ).toBe('invalid_argument');
+    for (const bad of [
+      { ...detail(0), label: 'x'.repeat(201) },
+      { ...detail(0), value: 'x'.repeat(201) },
+      { ...detail(0), note: 'x'.repeat(1001) },
+      { ...detail(0), label: '' },
+    ]) {
+      expect(await code(add(user, 'contact', { ...contact, details: [bad] }))).toBe(
+        'invalid_argument',
+      );
+    }
+    expect(await code(add(user, 'contact', { ...contact, links: ['example.invalid/erika'] }))).toBe(
+      'invalid_argument',
+    );
+
+    const education = {
+      kind: 'education',
+      institution: 'Musterhochschule',
+      degree: 'M.Sc. Beispiel',
+      start: null,
+      end: null,
+      place: null,
+    };
+    const linked = await add(user, 'resume_entry', {
+      ...education,
+      link: 'https://example.invalid/studiengang',
+    });
+    expect(linked.value).toMatchObject({ link: 'https://example.invalid/studiengang' });
+    expect(
+      await code(add(user, 'resume_entry', { ...education, link: 'example.invalid/studiengang' })),
+    ).toBe('invalid_argument');
+  });
+
   it('reads a row stored before item metadata with defaults, and restores a revision from then with defaults', async () => {
     const user = '00000000-0000-4000-8000-000000000006';
     const [row] = await handle.db
