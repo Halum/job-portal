@@ -51,6 +51,7 @@ const bank = (): CareerBank => ({
   writingStyle: null,
   contact: null,
   interests: [],
+  letterGuide: [],
   projects: [
     {
       id: PROJECT,

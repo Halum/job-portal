@@ -3,16 +3,21 @@ import { z } from 'zod';
 /** Caps on the Career bank: text lengths and list sizes, enforced at the MCP boundary and on import. */
 export const CAREER_LIMITS = {
   text: 1000,
+  /** A Cover letter paragraph's text. */
+  paragraphText: 2000,
+  /** A Cover letter guide item's text. */
+  long: 4000,
   short: 200,
   labelLength: 60,
   labels: 20,
   points: 50,
   experiences: 50,
-  entries: 100,
-  sections: 20,
+  entries: 300,
+  sections: 40,
   interests: 50,
   projects: 50,
   paragraphs: 20,
+  guideItems: 50,
   words: 50,
   links: 10,
   details: 30,
@@ -108,7 +113,10 @@ export type OutlineSectionValue = z.infer<typeof outlineSectionValue>;
 
 /** The stored value of a Cover letter paragraph; themes and skills are its labels. */
 export const coverLetterParagraphValue = z.object({
-  text: z.string().min(1).max(CAREER_LIMITS.text),
+  text: z.string().min(1).max(CAREER_LIMITS.paragraphText),
+  title: short.nullable().default(null),
+  /** The paragraph to take for its section when nothing else fits better. */
+  isDefault: z.boolean().default(false),
   themes: z.array(label).max(CAREER_LIMITS.labels),
   skills: z.array(label).max(CAREER_LIMITS.labels),
   ...meta,
@@ -164,6 +172,14 @@ export const projectValue = z.object({
   ...meta,
 });
 export type ProjectValue = z.infer<typeof projectValue>;
+
+/** The stored value of a Cover letter guide item: one section of the user's rules for writing letters. */
+export const letterGuideValue = z.object({
+  title: short,
+  text: z.string().min(1).max(CAREER_LIMITS.long),
+  ...meta,
+});
+export type LetterGuideValue = z.infer<typeof letterGuideValue>;
 
 /** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
 interface KindSpec {
@@ -235,7 +251,8 @@ export const CAREER_KINDS = {
     cap: CAREER_LIMITS.paragraphs,
     key: 'paragraphs',
     label: 'Cover letter paragraph',
-    description: '{text, themes, skills}',
+    description:
+      '{text (up to 2000 characters, markers such as {slot} kept as written), themes, skills, title|null, isDefault: the paragraph to take for its section when nothing fits better (default false)}',
   },
   writing_style: {
     schema: writingStyleValue,
@@ -277,6 +294,16 @@ export const CAREER_KINDS = {
     key: 'projects',
     label: 'Project',
     description: '{name, link|null, start|null, end|null: null with a start while ongoing}',
+  },
+  letter_guide: {
+    schema: letterGuideValue,
+    parents: [],
+    singleton: false,
+    overridable: false,
+    cap: CAREER_LIMITS.guideItems,
+    key: 'letterGuide',
+    label: 'Cover letter guide item',
+    description: '{title, text: up to 4000 characters}, one per guide section, in order',
   },
 } as const satisfies Record<string, KindSpec>;
 

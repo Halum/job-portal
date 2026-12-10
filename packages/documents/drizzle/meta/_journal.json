@@ -43,6 +43,13 @@
       "when": 1796914076714,
       "tag": "0005_material_ink",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796914936366,
+      "tag": "0006_solid_clint_barton",
+      "breakpoints": true
     }
   ]
 }
