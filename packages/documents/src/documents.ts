@@ -19,6 +19,7 @@ import {
   type RevisionReason,
 } from './schema';
 import {
+  CAREER_ITEM_KINDS,
   CAREER_KINDS,
   OVERRIDE_ITEM_KINDS,
   TOP_KINDS,
@@ -54,6 +55,27 @@ export {
 /** The upload limit, per file. The route enforces it before it reads the whole body. */
 export const MAX_FILE_BYTES = 10 * 1024 * 1024;
 
+/** The kinds the import takes under their own keys; every other top-level kind comes through the generic `items` list. */
+const KEYED_KINDS: readonly CareerItemKind[] = [
+  'work_experience',
+  'experience_point',
+  'resume_entry',
+  'outline_section',
+  'cover_letter_paragraph',
+  'writing_style',
+  'contact',
+];
+/** The top-level kinds save_career_bank takes as generic items. */
+export const GENERIC_IMPORT_KINDS = TOP_KINDS.filter((k) => !KEYED_KINDS.includes(k));
+
+const genericValue = z.record(z.string(), z.unknown());
+/** One item of a kind without its own import key, with its children; values are checked against the registry on import. */
+const genericItem = z.object({
+  kind: z.enum(GENERIC_IMPORT_KINDS as unknown as readonly [CareerItemKind, ...CareerItemKind[]]),
+  value: genericValue,
+  children: z.array(z.object({ kind: z.enum(CAREER_ITEM_KINDS), value: genericValue })).default([]),
+});
+
 /** A reviewed parse of the Master resume and Master cover letter. Every part is optional, but not all of them. */
 export const careerBankImport = z.object({
   workExperiences: z
@@ -75,6 +97,7 @@ export const careerBankImport = z.object({
     .default([]),
   writingStyle: writingStyleValue.optional(),
   contact: contactValue.optional(),
+  items: z.array(genericItem).optional(),
 });
 export type CareerBankImport = z.infer<typeof careerBankImport>;
 
@@ -187,6 +210,8 @@ export interface ImportCounts {
   coverLetterParagraphs: number;
   writingStyle: boolean;
   contact: boolean;
+  /** Generic items stored, per kind, children included. */
+  items: Partial<Record<CareerItemKind, number>>;
 }
 
 export interface UpsertItemInput {
@@ -290,6 +315,53 @@ function parseValue(kind: CareerItemKind, raw: unknown): Record<string, unknown>
     );
   }
   return parsed.data;
+}
+
+type ImportItem = NonNullable<CareerBankImport['items']>[number];
+interface CheckedItem {
+  kind: CareerItemKind;
+  value: Record<string, unknown>;
+  children: { kind: CareerItemKind; value: Record<string, unknown> }[];
+}
+
+/** Checks the generic import items against the registry before anything is written: kind, value, parent rule and caps. */
+function checkGenericItems(items: ImportItem[]): CheckedItem[] {
+  const tally = (kinds: CareerItemKind[], where: string) => {
+    for (const kind of new Set(kinds)) {
+      if (kinds.filter((k) => k === kind).length > CAREER_KINDS[kind].cap) {
+        throw new DocumentsError(
+          'invalid_argument',
+          `more than ${String(CAREER_KINDS[kind].cap)} ${kind} items${where}`,
+        );
+      }
+    }
+  };
+  tally(
+    items.map((i) => i.kind),
+    '',
+  );
+  return items.map(({ kind, value, children }) => {
+    if (!GENERIC_IMPORT_KINDS.includes(kind)) {
+      throw new DocumentsError(
+        'invalid_argument',
+        `a ${kind} is imported under its own key, not in items`,
+      );
+    }
+    for (const child of children) {
+      if (!parentsOf(child.kind).includes(kind)) {
+        throw new DocumentsError('invalid_argument', `a ${child.kind} cannot sit under a ${kind}`);
+      }
+    }
+    tally(
+      children.map((c) => c.kind),
+      ` under one ${kind}`,
+    );
+    return {
+      kind,
+      value: parseValue(kind, value),
+      children: children.map((c) => ({ kind: c.kind, value: parseValue(c.kind, c.value) })),
+    };
+  });
 }
 
 /** One write at a time per user, so positions continue without gaps or duplicates. */
@@ -607,12 +679,14 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
 
     async importCareerBank(userId, input, actor) {
       const { workExperiences, resumeEntries, coverLetterOutline, writingStyle, contact } = input;
+      const generic = checkGenericItems(input.items ?? []);
       if (
         workExperiences.length === 0 &&
         resumeEntries.length === 0 &&
         coverLetterOutline.length === 0 &&
         !writingStyle &&
-        !contact
+        !contact &&
+        generic.length === 0
       ) {
         throw new DocumentsError('invalid_argument', 'there is nothing to import');
       }
@@ -647,6 +721,16 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
           await checkPhoto(tx, userId, 'contact', contact);
           await writeSingleton(tx, userId, 'contact', contact, 'import', actor);
         }
+        const items: Partial<Record<CareerItemKind, number>> = {};
+        const count = (kind: CareerItemKind) => (items[kind] = (items[kind] ?? 0) + 1);
+        for (const { kind, value, children } of generic) {
+          const item = await add(kind, null, value);
+          count(kind);
+          for (const child of children) {
+            await add(child.kind, item.id, child.value);
+            count(child.kind);
+          }
+        }
         return {
           workExperiences: workExperiences.length,
           experiencePoints,
@@ -655,6 +739,7 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
           coverLetterParagraphs,
           writingStyle: writingStyle !== undefined,
           contact: contact !== undefined,
+          items,
         };
       });
     },

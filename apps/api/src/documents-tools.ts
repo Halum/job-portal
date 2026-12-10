@@ -13,6 +13,7 @@ import {
   MASTER_KINDS,
   REVISION_ACTORS,
   CAREER_KINDS,
+  GENERIC_IMPORT_KINDS,
   TOP_KINDS,
   careerBankImport,
   childKindsOf,
@@ -77,17 +78,26 @@ const overridable = TOP_KINDS.flatMap((k) => [k, ...childKindsOf(k)]).filter(
 );
 
 /** The parts of a Career bank, one per top-level kind with its children, as save_career_bank and get_career_bank name them. */
-const bankParts = (withValues: boolean) =>
-  TOP_KINDS.map((k) => {
-    const { key, label, description, singleton } = CAREER_KINDS[k];
-    const value = withValues ? ` ${description}` : '';
-    if (singleton) return `${key} (the ${label}${withValues ? value : ', null when not set yet'})`;
-    const children = childKindsOf(k).map((c) => {
-      const child = CAREER_KINDS[c];
-      return `, each with ${child.key}: ${child.label} items${withValues ? ` ${child.description}` : ''}`;
-    });
-    return `${key} (${label} items${value}${children.join('')})`;
-  }).join('; ');
+const bankParts = (withValues: boolean, kinds: readonly CareerItemKind[] = TOP_KINDS) =>
+  kinds
+    .map((k) => {
+      const { key, label, description, singleton } = CAREER_KINDS[k];
+      const value = withValues ? ` ${description}` : '';
+      if (singleton)
+        return `${key} (the ${label}${withValues ? value : ', null when not set yet'})`;
+      const children = childKindsOf(k).map((c) => {
+        const child = CAREER_KINDS[c];
+        return `, each with ${child.key}: ${child.label} items${withValues ? ` ${child.description}` : ''}`;
+      });
+      return `${key} (${label} items${value}${children.join('')})`;
+    })
+    .join('; ');
+
+/** The generic import items save_career_bank takes, each kind with its value and its child kinds. */
+const genericParts = GENERIC_IMPORT_KINDS.map((k) => {
+  const children = childKindsOf(k).map((c) => `${c} ${CAREER_KINDS[c].description}`);
+  return `${k} ${CAREER_KINDS[k].description}${children.length > 0 ? ` (children: ${orList(children)})` : ''}`;
+}).join('; ');
 
 /** Each kind with its value, for upsert_career_item. */
 const kindValues = TOP_KINDS.flatMap((k) => [k, ...childKindsOf(k)])
@@ -198,7 +208,10 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'save_career_bank',
     {
-      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(true)}. Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
+      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(
+        true,
+        TOP_KINDS.filter((k) => !GENERIC_IMPORT_KINDS.includes(k)),
+      )}; items, a list of {kind, value, children: [{kind, value}]} for every other kind: ${genericParts}. Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
       inputSchema: careerBankImport.shape,
       outputSchema: {
         workExperiences: z.number(),
@@ -208,6 +221,9 @@ export function registerDocumentsTools(
         coverLetterParagraphs: z.number(),
         writingStyle: z.boolean(),
         contact: z.boolean(),
+        items: z
+          .record(z.string(), z.number())
+          .describe('generic items stored per kind, children included'),
       },
     },
     async (input) => {

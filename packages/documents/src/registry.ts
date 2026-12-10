@@ -10,6 +10,7 @@ export const CAREER_LIMITS = {
   experiences: 50,
   entries: 100,
   sections: 20,
+  interests: 50,
   paragraphs: 20,
   words: 50,
   links: 10,
@@ -101,6 +102,10 @@ export const contactValue = z.object({
 });
 export type ContactValue = z.infer<typeof contactValue>;
 
+/** The stored value of an Interest: one interest line for the resume. */
+export const interestValue = z.object({ text: z.string().min(1).max(CAREER_LIMITS.text) });
+export type InterestValue = z.infer<typeof interestValue>;
+
 /** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
 interface KindSpec {
   /** The zod schema of the stored value: the import, every edit, a restore and the read parse with it. */
@@ -191,6 +196,16 @@ export const CAREER_KINDS = {
     key: 'contact',
     label: 'contact details',
     description: '{name, address, phone, email, links, photoFileId: an uploaded photo or null}',
+  },
+  interest: {
+    schema: interestValue,
+    parents: [],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.interests,
+    key: 'interests',
+    label: 'Interest',
+    description: '{text}',
   },
 } as const satisfies Record<string, KindSpec>;
 

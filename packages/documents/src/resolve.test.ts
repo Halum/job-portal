@@ -29,6 +29,7 @@ const bank = (): CareerBank => ({
   coverLetterOutline: [],
   writingStyle: null,
   contact: null,
+  interests: [],
 });
 
 const override = (

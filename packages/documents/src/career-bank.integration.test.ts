@@ -206,6 +206,51 @@ describe('Career bank items through the Documents interface', () => {
     });
   });
 
+  it('round-trips an Interest: generic import, read, edit, hide, history and restore', async () => {
+    const user = '00000000-0000-4000-8000-000000000004';
+    const counts = await docs.importCareerBank(
+      user,
+      {
+        workExperiences: [],
+        resumeEntries: [],
+        coverLetterOutline: [],
+        items: [
+          { kind: 'interest', value: { text: 'Brot backen' }, children: [] },
+          { kind: 'interest', value: { text: 'Wandern im Mittelgebirge' }, children: [] },
+        ],
+      },
+      'skill',
+    );
+    expect(counts.items).toEqual({ interest: 2 });
+    const first = (await docs.getCareerBank(user)).interests;
+    expect(first.map((i) => [i.text, i.hidden])).toEqual([
+      ['Brot backen', false],
+      ['Wandern im Mittelgebirge', false],
+    ]);
+    const id = first[0]?.id ?? '';
+    await docs.upsertItem(user, {
+      itemKind: 'interest',
+      itemId: id,
+      value: { text: 'Sauerteigbrot backen' },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    expect(await code(add(user, 'interest', { text: '' }))).toBe('invalid_argument');
+    await docs.hideItem(user, id, 'user');
+    expect((await docs.getCareerBank(user)).interests[0]).toMatchObject({
+      id,
+      text: 'Sauerteigbrot backen',
+      hidden: true,
+    });
+    const history = await docs.listRevisions(user, id);
+    expect(history.map((r) => r.reason)).toEqual(['import', 'user_edit', 'hide']);
+    await docs.restoreItem(user, id, 'user', history[0]?.id);
+    expect((await docs.getCareerBank(user)).interests[0]).toMatchObject({
+      text: 'Brot backen',
+      hidden: false,
+    });
+  });
+
   it('refuses an import with nothing in it and writes import revisions for every kind', async () => {
     const user = '00000000-0000-4000-8000-000000000003';
     expect(
@@ -236,6 +281,7 @@ describe('Career bank items through the Documents interface', () => {
       coverLetterParagraphs: 1,
       writingStyle: true,
       contact: true,
+      items: {},
     });
     const bank = await docs.getCareerBank(user);
     for (const id of [

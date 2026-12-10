@@ -100,6 +100,7 @@ describe('Career bank items through the API', () => {
     coverLetterOutline: (Item & { paragraphs: Item[] })[];
     writingStyle: Item;
     contact: Item;
+    interests: Item[];
   }
   const at = <T>(xs: T[], i = 0): T => {
     const x = xs[i];
@@ -194,6 +195,7 @@ describe('Career bank items through the API', () => {
       coverLetterParagraphs: 1,
       writingStyle: true,
       contact: true,
+      items: {},
     });
     const b = await bank();
     expect(b.resumeEntries.map((e) => e.kind)).toEqual([
@@ -207,6 +209,45 @@ describe('Career bank items through the API', () => {
     expect(at(at(b.coverLetterOutline).paragraphs)).toMatchObject({ ...paragraph, hidden: false });
     expect(b.writingStyle).toMatchObject(style);
     expect(b.contact).toMatchObject(contact);
+  });
+
+  it('imports Interests as generic items and refuses existing kinds and misplaced children there', async () => {
+    const r = await call('save_career_bank', {
+      items: [{ kind: 'interest', value: { text: 'Gärtnern' } }],
+    });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.out).toMatchObject({ workExperiences: 0, items: { interest: 1 } });
+    expect((await bank()).interests.map((i) => i.text)).toEqual(['Gärtnern']);
+
+    const before = (await bank()).resumeEntries.length;
+    const existing = await call('save_career_bank', {
+      items: [{ kind: 'resume_entry', value: { kind: 'skill', name: 'Backen' } }],
+    });
+    expect(existing.isError).toBe(true);
+    const child = await call('save_career_bank', {
+      items: [
+        {
+          kind: 'interest',
+          value: { text: 'Lesen' },
+          children: [{ kind: 'experience_point', value: { text: 'x', skills: [] } }],
+        },
+      ],
+    });
+    expect(child.isError).toBe(true);
+    const tooMany = await call('save_career_bank', {
+      items: Array.from({ length: 51 }, (_, i) => ({
+        kind: 'interest',
+        value: { text: `Hobby ${String(i)}` },
+      })),
+    });
+    expect(tooMany.isError).toBe(true);
+    const badValue = await call('save_career_bank', {
+      items: [{ kind: 'interest', value: { text: '' } }],
+    });
+    expect(badValue.isError).toBe(true);
+    const b = await bank();
+    expect(b.resumeEntries).toHaveLength(before);
+    expect(b.interests.map((i) => i.text)).toEqual(['Gärtnern']);
   });
 
   it('refuses an import with nothing in it, and a second Writing style import updates the one', async () => {
