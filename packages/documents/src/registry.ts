@@ -119,20 +119,18 @@ export const writingStyleValue = z.object({
 });
 export type WritingStyleValue = z.infer<typeof writingStyleValue>;
 
+const httpLink = z
+  .string()
+  .regex(/^https?:\/\/\S+$/, 'use an http or https link')
+  .max(300);
+
 /** The contact details, one set per user; the photo is an uploaded file id of kind photo. */
 export const contactValue = z.object({
   name: short,
   address: short.nullable(),
   phone: short.nullable(),
   email: short.nullable(),
-  links: z
-    .array(
-      z
-        .string()
-        .regex(/^https?:\/\/\S+$/, 'use an http or https link')
-        .max(300),
-    )
-    .max(CAREER_LIMITS.links),
+  links: z.array(httpLink).max(CAREER_LIMITS.links),
   photoFileId: z.uuid().nullable(),
   ...meta,
 });
@@ -148,11 +146,7 @@ export type InterestValue = z.infer<typeof interestValue>;
 /** The stored value of a Project: one personal or study project; its Experience points sit under it. */
 export const projectValue = z.object({
   name: short,
-  link: z
-    .string()
-    .regex(/^https?:\/\/\S+$/, 'use an http or https link')
-    .max(300)
-    .nullable(),
+  link: httpLink.nullable(),
   start: partialDate.nullable(),
   end: partialDate.nullable().describe('null with a start while the project is ongoing'),
   ...meta,

@@ -222,6 +222,12 @@ describe('Target career banks through the Documents interface', () => {
       'Brotzeitrechner',
       'Kräuterkarte',
     ]);
+    await own.clearOverride(user, added.id, 'user');
+    expect((await own.getTargetCareerBank(user, target)).projects.map((p) => p.id)).toEqual([
+      bread?.id,
+      herbs?.id,
+    ]);
+    expect(await code(own.clearOverride(user, addedPoint.id, 'user'))).toBe('not_found');
   });
 
   it('flags a replacement stale after the Career bank item changes, and a new set makes it current again', async () => {

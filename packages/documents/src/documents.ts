@@ -220,7 +220,7 @@ export interface UpsertItemInput {
   itemKind: CareerItemKind;
   /** Edit this item; leave out to add one (the Writing style and the contact details are edited in place either way). */
   itemId?: string;
-  /** The Work experience of an Experience point, or the outline section of a Cover letter paragraph. */
+  /** The Work experience or Project of an Experience point, or the outline section of a Cover letter paragraph. */
   parentId?: string;
   value: unknown;
   reason: (typeof CAREER_EDIT_REASONS)[number];
@@ -235,7 +235,7 @@ export interface SetOverrideInput {
   itemId?: string;
   /** Needed to add; the kind of the new item. */
   itemKind?: OverrideItemKind;
-  /** The Work experience (a Career bank one, or one this Target added) of an added Experience point, or the outline section of an added Cover letter paragraph. */
+  /** The Work experience or Project (a Career bank one, or one this Target added) of an added Experience point, or the outline section of an added Cover letter paragraph. */
   parentId?: string;
   /** Edit this added item instead of adding another. */
   overrideId?: string;
@@ -1040,7 +1040,7 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
           .from(careerOverrides)
           .where(and(eq(careerOverrides.id, overrideId), eq(careerOverrides.userId, userId)));
         if (!old) throw new DocumentsError('not_found', 'no such Career bank override');
-        // Points added under a Target-only Work experience go with it, each with its own revision.
+        // Points added under a Target-only Work experience or Project go with it, each with its own revision.
         const children = await tx
           .select(overrideColumns)
           .from(careerOverrides)
