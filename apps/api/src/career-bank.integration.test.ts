@@ -21,6 +21,7 @@ import { createApiServer } from './server';
 const TOKEN = 'placeholder-token-for-tests';
 const OTHER_USER = '00000000-0000-4000-8000-0000000000b2';
 const UNKNOWN = '00000000-0000-4000-8000-000000000997';
+const defaults = { onRequest: false, usageRule: null, bankTags: [] };
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
 
 describe('Career bank items through the API', () => {
@@ -293,8 +294,8 @@ describe('Career bank items through the API', () => {
       expect.objectContaining({
         reason: 'coaching',
         actor: 'user',
-        oldValue: { text: 'Schulte Azubis', skills: ['führen'] },
-        newValue: { text: 'Schulte drei Azubis', skills: ['führen'] },
+        oldValue: { text: 'Schulte Azubis', skills: ['führen'], meta: defaults },
+        newValue: { text: 'Schulte drei Azubis', skills: ['führen'], meta: defaults },
       }),
     ]);
   });
@@ -435,7 +436,11 @@ describe('Career bank items through the API', () => {
       actor: 'user',
     });
     expect(back.isError, back.text).toBe(false);
-    expect(back.out.item.value).toEqual({ text: 'Plante die Speisekarte', skills: ['kochen'] });
+    expect(back.out.item.value).toEqual({
+      text: 'Plante die Speisekarte',
+      skills: ['kochen'],
+      meta: defaults,
+    });
     const after = (await call('list_career_revisions', { itemId: point.id })).out.revisions;
     expect(after.map((r) => r.reason)).toEqual([
       'import',

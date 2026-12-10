@@ -8,6 +8,8 @@ const POINT_A = ID(2);
 const POINT_B = ID(3);
 const ENTRY = ID(4);
 
+const meta = { onRequest: false, usageRule: null, bankTags: [] };
+
 const bank = (): CareerBank => ({
   masterDocuments: { masterResume: null, masterCoverLetter: null },
   workExperiences: [
@@ -19,13 +21,30 @@ const bank = (): CareerBank => ({
       start: '2020-01',
       end: null,
       place: null,
+      meta,
       points: [
-        { id: POINT_A, hidden: false, text: 'Prepared 80 meals per shift', skills: ['cooking'] },
-        { id: POINT_B, hidden: false, text: 'Trained two juniors', skills: ['teaching'] },
+        {
+          id: POINT_A,
+          hidden: false,
+          text: 'Prepared 80 meals per shift',
+          skills: ['cooking'],
+          meta,
+        },
+        { id: POINT_B, hidden: false, text: 'Trained two juniors', skills: ['teaching'], meta },
       ],
     },
   ],
-  resumeEntries: [{ id: ENTRY, hidden: false, kind: 'skill', name: 'Knife work' }],
+  resumeEntries: [
+    {
+      id: ENTRY,
+      hidden: false,
+      kind: 'skill',
+      name: 'Knife work',
+      level: null,
+      category: null,
+      meta,
+    },
+  ],
   coverLetterOutline: [],
   writingStyle: null,
   contact: null,

@@ -100,7 +100,8 @@ export const careerBankImport = z.object({
   ...keyedParts,
   items: z.array(genericItem).max(capSum(GENERIC_IMPORT_KINDS)).optional(),
 });
-export type CareerBankImport = z.infer<typeof careerBankImport>;
+/** What importCareerBank takes: it parses with careerBankImport itself, so left-out defaults fill in. */
+export type CareerBankImport = z.input<typeof careerBankImport>;
 
 /** The reasons a caller may give to `upsertItem`; import, hide and restore are written by their own calls. */
 export const CAREER_EDIT_REASONS = ['coaching', 'enrichment', 'user_edit'] as const;
@@ -318,7 +319,7 @@ function parseValue(kind: CareerItemKind, raw: unknown): Record<string, unknown>
   return parsed.data;
 }
 
-type ImportItem = NonNullable<CareerBankImport['items']>[number];
+type ImportItem = NonNullable<z.infer<typeof careerBankImport>['items']>[number];
 interface CheckedItem {
   kind: CareerItemKind;
   value: Record<string, unknown>;
@@ -678,7 +679,15 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
       });
     },
 
-    async importCareerBank(userId, input, actor) {
+    async importCareerBank(userId, raw, actor) {
+      const parsed = careerBankImport.safeParse(raw);
+      if (!parsed.success) {
+        throw new DocumentsError(
+          'invalid_argument',
+          `invalid Career bank import: ${z.prettifyError(parsed.error)}`,
+        );
+      }
+      const input = parsed.data;
       const { workExperiences, resumeEntries, coverLetterOutline, writingStyle, contact } = input;
       const generic = checkGenericItems(input.items ?? []);
       if (
@@ -1074,11 +1083,15 @@ export function createDocuments(db: Db, deps: DocumentsDeps = {}): Documents {
       const replaced = overrides.flatMap((o) =>
         o.action === 'replace' && o.itemId ? [o.itemId] : [],
       );
+      // Values stored before a field existed read back with its default, like Career bank items.
+      const parsed = overrides.map((o) =>
+        o.value === null ? o : { ...o, value: CAREER_KINDS[o.itemKind].schema.parse(o.value) },
+      );
       const latest =
         replaced.length > 0
           ? await latestRevisionIds(db, userId, replaced)
           : new Map<string, string>();
-      return resolveCareerBank(bank, overrides, latest);
+      return resolveCareerBank(bank, parsed, latest);
     },
   };
   return api;

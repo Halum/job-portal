@@ -14,7 +14,28 @@ export const CAREER_LIMITS = {
   paragraphs: 20,
   words: 50,
   links: 10,
+  bankTags: 100,
 };
+
+/** A Bank tag: a typed label written type:value, lowercase, no spaces. Never tightened (ADR agent 0028). */
+const bankTag = z
+  .string()
+  .max(CAREER_LIMITS.short)
+  .regex(/^[a-z0-9_-]+:[a-z0-9_-]+$/, 'write a Bank tag as type:value in a-z, 0-9, _ and -');
+
+/** The metadata every Career bank item carries in its value; left out, it reads back with these defaults. */
+export const itemMeta = z.object({
+  /** Use the item only when the posting asks for it. */
+  onRequest: z.boolean().default(false),
+  /** The user's instruction for this one item. */
+  usageRule: z.string().min(1).max(CAREER_LIMITS.text).nullable().default(null),
+  bankTags: z.array(bankTag).max(CAREER_LIMITS.bankTags).default([]),
+});
+export type ItemMeta = z.infer<typeof itemMeta>;
+/** Spread into every value schema, so a value stored without it reads back with the defaults. */
+const meta = { meta: itemMeta.prefault({}) };
+
+export const SKILL_LEVELS = ['advanced', 'intermediate'] as const;
 
 const partialDate = z
   .string()
@@ -27,6 +48,7 @@ export const workExperienceValue = z.object({
   start: partialDate,
   end: partialDate.nullable().describe('null while the role is current'),
   place: z.string().max(CAREER_LIMITS.short).nullable(),
+  ...meta,
 });
 export type WorkExperienceValue = z.infer<typeof workExperienceValue>;
 
@@ -34,6 +56,7 @@ export type WorkExperienceValue = z.infer<typeof workExperienceValue>;
 export const experiencePointValue = z.object({
   text: z.string().min(1).max(CAREER_LIMITS.text),
   skills: z.array(z.string().min(1).max(CAREER_LIMITS.labelLength)).max(CAREER_LIMITS.labels),
+  ...meta,
 });
 export type ExperiencePointValue = z.infer<typeof experiencePointValue>;
 
@@ -49,20 +72,29 @@ export const resumeEntryValue = z.discriminatedUnion('kind', [
     start: partialDate.nullable(),
     end: partialDate.nullable(),
     place: short.nullable(),
+    ...meta,
   }),
-  z.object({ kind: z.literal('skill'), name: short }),
-  z.object({ kind: z.literal('language'), name: short, level: short.nullable() }),
+  z.object({
+    kind: z.literal('skill'),
+    name: short,
+    level: z.enum(SKILL_LEVELS).nullable().default(null),
+    /** The heading the skill is listed under. */
+    category: short.nullable().default(null),
+    ...meta,
+  }),
+  z.object({ kind: z.literal('language'), name: short, level: short.nullable(), ...meta }),
   z.object({
     kind: z.literal('certificate'),
     name: short,
     issuer: short.nullable(),
     date: partialDate.nullable(),
+    ...meta,
   }),
 ]);
 export type ResumeEntryValue = z.infer<typeof resumeEntryValue>;
 
 /** The stored value of a Cover letter outline section. */
-export const outlineSectionValue = z.object({ name: short });
+export const outlineSectionValue = z.object({ name: short, ...meta });
 export type OutlineSectionValue = z.infer<typeof outlineSectionValue>;
 
 /** The stored value of a Cover letter paragraph; themes and skills are its labels. */
@@ -70,6 +102,7 @@ export const coverLetterParagraphValue = z.object({
   text: z.string().min(1).max(CAREER_LIMITS.text),
   themes: z.array(label).max(CAREER_LIMITS.labels),
   skills: z.array(label).max(CAREER_LIMITS.labels),
+  ...meta,
 });
 export type CoverLetterParagraphValue = z.infer<typeof coverLetterParagraphValue>;
 
@@ -81,6 +114,7 @@ export const writingStyleValue = z.object({
   wordsAvoided: z.array(label).max(CAREER_LIMITS.words),
   salutation: short,
   signOff: short,
+  ...meta,
 });
 export type WritingStyleValue = z.infer<typeof writingStyleValue>;
 
@@ -99,11 +133,15 @@ export const contactValue = z.object({
     )
     .max(CAREER_LIMITS.links),
   photoFileId: z.uuid().nullable(),
+  ...meta,
 });
 export type ContactValue = z.infer<typeof contactValue>;
 
 /** The stored value of an Interest: one interest line for the resume. */
-export const interestValue = z.object({ text: z.string().min(1).max(CAREER_LIMITS.text) });
+export const interestValue = z.object({
+  text: z.string().min(1).max(CAREER_LIMITS.text),
+  ...meta,
+});
 export type InterestValue = z.infer<typeof interestValue>;
 
 /** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
@@ -155,7 +193,8 @@ export const CAREER_KINDS = {
     cap: CAREER_LIMITS.entries,
     key: 'resumeEntries',
     label: 'Resume entry',
-    description: '{kind: education|skill|language|certificate, ...fields of that kind}',
+    description:
+      '{kind: education|skill|language|certificate, ...fields of that kind; a skill also takes level advanced|intermediate|null and category|null}',
   },
   outline_section: {
     schema: outlineSectionValue,

@@ -3,6 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { DocumentsError, createDocuments, type Documents } from './documents';
 import { documentsMigrations } from './index';
+import { careerItems, careerRevisions } from './schema';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -16,6 +17,7 @@ const work = {
   end: null,
   place: null,
 };
+const defaults = { onRequest: false, usageRule: null, bankTags: [] };
 const point = (text: string) => ({ text, skills: ['kochen'] });
 const paragraph = { text: 'Ich koche gern.', themes: ['Teamarbeit'], skills: ['kochen'] };
 const style = {
@@ -143,7 +145,7 @@ describe('Career bank items through the Documents interface', () => {
     const first = before[0];
     if (!first) throw new Error('no revision');
     const restored = await docs.restoreItem(USER, p.id, 'user', first.id);
-    expect(restored.value).toEqual(paragraph);
+    expect(restored.value).toEqual({ ...paragraph, meta: defaults });
     const after = await docs.listRevisions(USER, p.id);
     expect(after).toHaveLength(before.length + 1);
     expect(after.slice(0, before.length)).toEqual(before);
@@ -248,6 +250,102 @@ describe('Career bank items through the Documents interface', () => {
     expect((await docs.getCareerBank(user)).interests[0]).toMatchObject({
       text: 'Brot backen',
       hidden: false,
+    });
+  });
+
+  it('carries On request, Usage rule, Bank tags and skill level and category through import, edit and read', async () => {
+    const user = '00000000-0000-4000-8000-000000000005';
+    const meta = { onRequest: true, usageRule: 'nur für Küchenjobs', bankTags: ['group:kitchen'] };
+    await docs.importCareerBank(
+      user,
+      {
+        workExperiences: [{ ...work, meta, points: [{ ...point('p'), meta }] }],
+        resumeEntries: [
+          { kind: 'skill', name: 'Messerarbeit', level: 'advanced', category: 'Küche', meta },
+          { kind: 'skill', name: 'Spülen' },
+        ],
+        coverLetterOutline: [],
+        items: [{ kind: 'interest', value: { text: 'Pilze sammeln', meta }, children: [] }],
+      },
+      'skill',
+    );
+    const bank = await docs.getCareerBank(user);
+    expect(bank.workExperiences[0]).toMatchObject({ meta, points: [{ meta }] });
+    expect(bank.interests[0]?.meta).toEqual(meta);
+    expect(bank.resumeEntries).toMatchObject([
+      { name: 'Messerarbeit', level: 'advanced', category: 'Küche', meta },
+      { name: 'Spülen', level: null, category: null, meta: defaults },
+    ]);
+    const id = bank.resumeEntries[1]?.id ?? '';
+    await docs.upsertItem(user, {
+      itemKind: 'resume_entry',
+      itemId: id,
+      value: { kind: 'skill', name: 'Spülen', level: 'intermediate', meta: { bankTags: ['x:y'] } },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    expect((await docs.getCareerBank(user)).resumeEntries[1]).toMatchObject({
+      level: 'intermediate',
+      category: null,
+      meta: { onRequest: false, usageRule: null, bankTags: ['x:y'] },
+    });
+  });
+
+  it('refuses a Bank tag without a type or with spaces or capitals, too many tags, and a skill level outside the list', async () => {
+    const skill = (meta: unknown, level: unknown = null) =>
+      add(USER, 'resume_entry', { kind: 'skill', name: 'Backen', level, meta });
+    for (const tag of ['kitchen', 'group:', ':kitchen', 'group:odd jobs', 'Group:kitchen']) {
+      expect(await code(skill({ bankTags: [tag] }))).toBe('invalid_argument');
+    }
+    const tags = (n: number) => Array.from({ length: n }, (_, i) => `group:g${String(i)}`);
+    expect(await code(skill({ bankTags: tags(101) }))).toBe('invalid_argument');
+    expect(await code(skill({ bankTags: tags(100) }))).toBe('resolved');
+    expect(await code(skill({ usageRule: 'x'.repeat(1001) }))).toBe('invalid_argument');
+    expect(await code(skill({}, 'expert'))).toBe('invalid_argument');
+  });
+
+  it('reads a row stored before item metadata with defaults, and restores a revision from then with defaults', async () => {
+    const user = '00000000-0000-4000-8000-000000000006';
+    const [row] = await handle.db
+      .insert(careerItems)
+      .values({
+        userId: user,
+        kind: 'resume_entry',
+        position: 0,
+        value: { kind: 'skill', name: 'Kochen' },
+      })
+      .returning({ id: careerItems.id });
+    const id = row?.id ?? '';
+    expect((await docs.getCareerBank(user)).resumeEntries).toEqual([
+      {
+        id,
+        hidden: false,
+        kind: 'skill',
+        name: 'Kochen',
+        level: null,
+        category: null,
+        meta: defaults,
+      },
+    ]);
+    const [old] = await handle.db
+      .insert(careerRevisions)
+      .values({
+        userId: user,
+        itemKind: 'resume_entry',
+        itemId: id,
+        oldValue: null,
+        newValue: { kind: 'skill', name: 'Backen' },
+        reason: 'import',
+        actor: 'skill',
+      })
+      .returning({ id: careerRevisions.id });
+    const restored = await docs.restoreItem(user, id, 'user', old?.id);
+    expect(restored.value).toEqual({
+      kind: 'skill',
+      name: 'Backen',
+      level: null,
+      category: null,
+      meta: defaults,
     });
   });
 

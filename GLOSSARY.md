@@ -56,6 +56,11 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Work experience**: one role at one organisation, with its dates and place.
 - **Experience point**: one achievement line inside a Work experience, labelled with the skills it shows.
 - **Resume entry**: one education, skill, language or certificate item in the Career bank.
+- **Skill level**: Advanced or Intermediate, on a skill Resume entry.
+- **Skill category**: the heading a skill is listed under.
+- **On request**: an item used only when the posting asks for it.
+- **Usage rule**: the user's instruction for one Career bank item (for example "use for backend and cloud applications").
+- **Bank tag**: a typed label on a Career bank item, written type:value (for example group:tech), never the job Tag.
 - **Cover letter outline**: the user's own cover letter sections, in their order.
 - **Outline section**: one named section of the Cover letter outline (code and database name for it); a Cover letter paragraph belongs to one.
 - **Interest**: one interest line for the resume.
