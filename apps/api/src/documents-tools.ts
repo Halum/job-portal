@@ -13,6 +13,7 @@ import {
   MASTER_KINDS,
   REVISION_ACTORS,
   CAREER_KINDS,
+  CAREER_LIMITS,
   GENERIC_IMPORT_KINDS,
   KEYED_IMPORT_KINDS,
   TOP_KINDS,
@@ -113,6 +114,9 @@ const kindValues = TOP_KINDS.flatMap((k) => [k, ...childKindsOf(k)])
   })
   .join('; ');
 
+/** The metadata block every item value takes, for the tool descriptions. */
+const metaNote = `Every value also takes an optional meta {onRequest: true when the item is used only if the posting asks for it (default false), usageRule: the user's instruction for this item or null, bankTags: Bank tags written type:value in lowercase a-z, 0-9, _ and -, at most ${String(CAREER_LIMITS.bankTags)}}; left out, it reads back with those defaults.`;
+
 const overrideOut = {
   override: z.object({
     id: z.string(),
@@ -209,7 +213,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'save_career_bank',
     {
-      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(true, KEYED_IMPORT_KINDS)}; items, a list of {kind, value, children: [{kind, value}]} for every other kind: ${genericParts}. Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
+      description: `Import a reviewed parse of the Master resume and Master cover letter: ${bankParts(true, KEYED_IMPORT_KINDS)}; items, a list of {kind, value, children: [{kind, value}]} for every other kind: ${genericParts}. ${metaNote} Lists keep the user's order. Every part is optional but not all of them. Only call it after the user reviewed the parse. Items are added after the ones already stored (not a replace); a stored writingStyle or contact is updated. Each write is a Career bank revision with reason import.`,
       inputSchema: careerBankImport.shape,
       outputSchema: {
         workExperiences: z.number(),
@@ -236,7 +240,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'get_career_bank',
     {
-      description: `Read the whole Career bank: the current Master files (masterDocuments), then ${bankParts(false)}. Hidden items are included with hidden true. With targetId it returns what that Target sees instead: the Career bank items that are not hidden there, minus the Target hides, with the Target replacements and Target-only additions, every item marked source inherited, replaced, added or hidden (hidden ones are the Target hides and what hangs under them; use only the others), overrideId for the ones an override made, and stale true on a replacement made against an older version of the item than the Career bank has now (tell the user the Career bank version changed and offer to update the Target). An unknown or foreign targetId is refused.`,
+      description: `Read the whole Career bank: the current Master files (masterDocuments), then ${bankParts(false)}. Every item carries its meta {onRequest, usageRule, bankTags}. Hidden items are included with hidden true. With targetId it returns what that Target sees instead: the Career bank items that are not hidden there, minus the Target hides, with the Target replacements and Target-only additions, every item marked source inherited, replaced, added or hidden (hidden ones are the Target hides and what hangs under them; use only the others), overrideId for the ones an override made, and stale true on a replacement made against an older version of the item than the Career bank has now (tell the user the Career bank version changed and offer to update the Target). An unknown or foreign targetId is refused.`,
       inputSchema: { targetId: z.uuid().optional() },
       outputSchema: careerBankOut,
     },
@@ -270,7 +274,7 @@ export function registerDocumentsTools(
   mcp.registerTool(
     'upsert_career_item',
     {
-      description: `Add or edit one Career bank item. itemKind and its value: ${kindValues}. Pass itemId to edit, leave it out to add. An edit replaces the whole value. Every call records a Career bank revision with the reason you give. Another user's or unknown ids are refused.`,
+      description: `Add or edit one Career bank item. itemKind and its value: ${kindValues}. ${metaNote} Pass itemId to edit, leave it out to add. An edit replaces the whole value. Every call records a Career bank revision with the reason you give. Another user's or unknown ids are refused.`,
       inputSchema: {
         itemKind: z.enum(CAREER_ITEM_KINDS),
         itemId: z.uuid().optional(),

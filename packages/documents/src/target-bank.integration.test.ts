@@ -3,6 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { DocumentsError, createDocuments, type Documents } from './documents';
 import { documentsMigrations } from './index';
+import { careerOverrides } from './schema';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -309,6 +310,48 @@ describe('Target career banks through the Documents interface', () => {
     expect(await code(set(USER, { targetId: TARGET, action: 'hide', itemId: style.id }))).toBe(
       'invalid_argument',
     );
+  });
+
+  it('reads a replace and an add stored before item metadata back with defaults', async () => {
+    const user = '00000000-0000-4000-8000-000000000007';
+    const target = '00000000-0000-4000-8000-0000000000a3';
+    const legacy = createDocuments(handle.db, { hasTarget: () => Promise.resolve(true) });
+    const entry = await legacy.upsertItem(user, {
+      itemKind: 'resume_entry',
+      value: { kind: 'skill', name: 'Kochen' },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    await handle.db.insert(careerOverrides).values([
+      {
+        userId: user,
+        targetId: target,
+        action: 'replace',
+        itemKind: 'resume_entry',
+        itemId: entry.id,
+        value: { kind: 'skill', name: 'Braten' },
+      },
+      {
+        userId: user,
+        targetId: target,
+        action: 'add',
+        itemKind: 'interest',
+        value: { text: 'Grillen' },
+      },
+    ]);
+    const view = await legacy.getTargetCareerBank(user, target);
+    const defaults = { onRequest: false, usageRule: null, bankTags: [] };
+    expect(view.resumeEntries).toMatchObject([
+      {
+        id: entry.id,
+        source: 'replaced',
+        name: 'Braten',
+        level: null,
+        category: null,
+        meta: defaults,
+      },
+    ]);
+    expect(view.interests).toMatchObject([{ source: 'added', text: 'Grillen', meta: defaults }]);
   });
 
   it("refuses a foreign or unknown Target and another user's item or override", async () => {

@@ -19,6 +19,7 @@ import { createLogger } from '@job-portal/shared';
 import { createTracker } from '@job-portal/tracker';
 import { createApiServer } from './server';
 
+const defaults = { onRequest: false, usageRule: null, bankTags: [] };
 const TOKEN = 'placeholder-token-for-tests';
 const OTHER_USER = '00000000-0000-4000-8000-0000000000b2';
 
@@ -349,18 +350,21 @@ describe('Documents through the API', () => {
         start: '2020-03',
         end: null,
         place: 'Musterstadt',
+        meta: defaults,
         points: [
           {
             id: expect.any(String) as string,
             hidden: false,
             text: 'Plante die Speisekarte für 80 Gäste',
             skills: ['kochen'],
+            meta: defaults,
           },
           {
             id: expect.any(String) as string,
             hidden: false,
             text: 'Schulte zwei Auszubildende',
             skills: ['kochen'],
+            meta: defaults,
           },
         ],
       });

@@ -88,6 +88,7 @@ describe('Documents flow end to end', () => {
     override: { id: string };
     workExperiences: { id: string; points: Pt[] }[];
     interests: { text: string; source?: string }[];
+    resumeEntries: { id: string }[];
     coverLetterOutline: { paragraphs: Pt[] }[];
     packet: {
       version: number;
@@ -153,6 +154,15 @@ describe('Documents flow end to end', () => {
         links: [],
         photoFileId: null,
       },
+      resumeEntries: [
+        {
+          kind: 'skill',
+          name: 'Messerführung',
+          level: 'advanced',
+          category: 'Küche',
+          meta: { onRequest: true, usageRule: 'nur für Küchenjobs', bankTags: ['group:kueche'] },
+        },
+      ],
       items: [{ kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } }],
     });
 
@@ -174,7 +184,20 @@ describe('Documents flow end to end', () => {
 
     // 4. the Target view shows the replacement; save the packet from it
     const view = await call('get_career_bank', { targetId: target });
-    expect(bank.interests).toMatchObject([{ text: 'Kräuter im eigenen Garten ziehen' }]);
+    expect(bank.interests).toMatchObject([
+      {
+        text: 'Kräuter im eigenen Garten ziehen',
+        meta: { onRequest: false, usageRule: null, bankTags: [] },
+      },
+    ]);
+    const skill = view.resumeEntries[0];
+    expect(skill).toMatchObject({
+      source: 'inherited',
+      name: 'Messerführung',
+      level: 'advanced',
+      category: 'Küche',
+      meta: { onRequest: true, usageRule: 'nur für Küchenjobs', bankTags: ['group:kueche'] },
+    });
     expect(view.interests).toMatchObject([
       { text: 'Kräuter im eigenen Garten ziehen', source: 'inherited' },
     ]);
@@ -205,6 +228,7 @@ describe('Documents flow end to end', () => {
             points: ['Bereitete täglich Gemüse für 80 Gäste vor', 'Spülküche geführt'],
           },
         ],
+        skills: ['Messerführung'],
       },
       letter: {
         locale: 'de',
@@ -225,6 +249,7 @@ describe('Documents flow end to end', () => {
               points: [{ itemIds: [first?.id] }, { itemIds: [second?.id] }],
             },
           ],
+          skills: [{ itemIds: [skill?.id] }],
         },
         letter: { paragraphs: [{ itemIds: [paragraph.id] }] },
       },
@@ -237,9 +262,9 @@ describe('Documents flow end to end', () => {
       expect(res.headers.get('content-type')).toBe('application/pdf');
       return extractPages(Buffer.from(await res.arrayBuffer()));
     };
-    expect((await pdf(saved.packet.resumePdfFileId)).join(' ')).toContain(
-      'Bereitete täglich Gemüse',
-    );
+    const resumeText = (await pdf(saved.packet.resumePdfFileId)).join(' ');
+    expect(resumeText).toContain('Bereitete täglich Gemüse');
+    expect(resumeText).toContain('Messerführung');
     expect((await pdf(saved.packet.letterPdfFileId)).join(' ')).toContain('Brauerei Fröhlich');
 
     // 6. the stored packet keeps the override as a source, and the sent mark shows in get_job
