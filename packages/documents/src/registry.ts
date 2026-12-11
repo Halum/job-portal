@@ -18,6 +18,8 @@ export const CAREER_LIMITS = {
   sections: 40,
   interests: 50,
   projects: 50,
+  profileStatements: 50,
+  references: 20,
   paragraphs: 20,
   guideItems: 50,
   words: 50,
@@ -174,6 +176,25 @@ export const projectValue = z.object({
   ...meta,
 });
 export type ProjectValue = z.infer<typeof projectValue>;
+
+/** The stored value of a Profile statement: one line of raw material for the profile summary at the top of a resume. */
+export const profileStatementValue = z.object({
+  text: z.string().min(1).max(CAREER_LIMITS.text),
+  ...meta,
+});
+export type ProfileStatementValue = z.infer<typeof profileStatementValue>;
+
+/** The stored value of a Reference: one person who can be contacted about the user's work. */
+export const referenceValue = z.object({
+  name: short,
+  title: short,
+  organisation: short,
+  relation: short,
+  email: short.nullable(),
+  phone: short.nullable(),
+  ...meta,
+});
+export type ReferenceValue = z.infer<typeof referenceValue>;
 
 /** The stored value of a Cover letter guide item: one section of the user's rules for writing letters. */
 export const letterGuideValue = z.object({
@@ -340,6 +361,26 @@ export const CAREER_KINDS = {
     key: 'sectionNotes',
     label: 'Section note',
     description: `{section: one of ${BANK_SECTIONS.join('|')}, text: up to 2000 characters}, one per section: a write to a section that has a note updates it and unhides it`,
+  },
+  profile_statement: {
+    schema: profileStatementValue,
+    parents: [],
+    singleton: false,
+    overridable: true,
+    cap: CAREER_LIMITS.profileStatements,
+    key: 'profileStatements',
+    label: 'Profile statement',
+    description: '{text}: one line of raw material for the profile summary',
+  },
+  reference: {
+    schema: referenceValue,
+    parents: [],
+    singleton: false,
+    overridable: false,
+    cap: CAREER_LIMITS.references,
+    key: 'references',
+    label: 'Reference',
+    description: '{name, title, organisation, relation, email|null, phone|null}',
   },
 } as const satisfies Record<string, KindSpec>;
 

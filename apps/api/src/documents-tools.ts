@@ -50,7 +50,8 @@ const stored = z.object({
 
 /** One item of a kind with the stored markers, its children under their keys. */
 const itemShape = (kind: CareerItemKind): z.ZodType => {
-  const { schema } = CAREER_KINDS[kind];
+  // Widened on purpose: the union of every kind's schema is too complex for tsc to extend.
+  const schema: z.ZodType = CAREER_KINDS[kind].schema;
   const children = Object.fromEntries(
     childKindsOf(kind).map((c) => [CAREER_KINDS[c].key, z.array(itemShape(c))]),
   );
