@@ -8,11 +8,11 @@ Needs Node 24, pnpm 9 and Docker.
 
 ```bash
 pnpm install
-docker compose up -d          # throwaway Postgres 16 and Redis 7
+docker compose up -d          # Postgres 16 (data in the named volume pgdata) and Redis 7
 cp .env.example .env          # then set MCP_BEARER_TOKEN
 pnpm dev:api                  # migrates, seeds one user, serves MCP at http://localhost:3000/mcp
 pnpm dev:worker               # polls the configured sources on their interval
-docker compose down           # wipes everything
+docker compose down           # stops them, keeps the data (down -v wipes it)
 ```
 
 The API listens on `127.0.0.1` by default; set `HOST` (for example to the tailnet IP, or `0.0.0.0`) to reach the MCP endpoint over the tailnet.
