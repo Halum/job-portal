@@ -756,6 +756,39 @@ describe('Career bank items through the Documents interface', () => {
     });
   });
 
+  it('takes 50 Profile statements and 20 References in one import and refuses one more of each', async () => {
+    const user = '00000000-0000-4000-8000-00000000000e';
+    const statements = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        kind: 'profile_statement' as const,
+        value: { text: `Aussage ${String(i)}` },
+      }));
+    const references = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        kind: 'reference' as const,
+        value: {
+          name: `Person ${String(i)}`,
+          title: 'Küchenchef',
+          organisation: 'Muster Küche GmbH',
+          relation: 'früherer Vorgesetzter',
+          email: null,
+          phone: null,
+        },
+      }));
+    const counts = await docs.importCareerBank(
+      user,
+      { items: [...statements(50), ...references(20)] },
+      'skill',
+    );
+    expect(counts.items).toEqual({ profile_statement: 50, reference: 20 });
+    expect(await code(docs.importCareerBank(user, { items: statements(51) }, 'skill'))).toBe(
+      'invalid_argument',
+    );
+    expect(await code(docs.importCareerBank(user, { items: references(21) }, 'skill'))).toBe(
+      'invalid_argument',
+    );
+  });
+
   it('refuses an import with nothing in it and writes import revisions for every kind', async () => {
     const user = '00000000-0000-4000-8000-000000000003';
     expect(
