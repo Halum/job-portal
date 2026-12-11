@@ -1,4 +1,4 @@
-# Throwaway local dependencies. Nothing persists: `docker compose down` wipes it.
+# Local dependencies. Postgres keeps its data in the named volume `pgdata`, so `docker compose down` keeps the Career bank; `docker compose down -v` wipes it. Redis holds nothing worth keeping.
 services:
   postgres:
     image: postgres:16-alpine
@@ -7,6 +7,9 @@ services:
       POSTGRES_PASSWORD: postgres
       POSTGRES_DB: automation
     ports: ['127.0.0.1:55432:5432']
+    volumes: ['pgdata:/var/lib/postgresql/data']
   redis:
     image: redis:7-alpine
     ports: ['127.0.0.1:56379:6379']
+volumes:
+  pgdata:

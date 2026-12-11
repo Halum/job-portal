@@ -98,6 +98,32 @@ Do this once per user. `BASE` is the API address and `TOKEN` the same bearer tok
 9. Photo: after the contact details exist, `upsert_career_item` on the contact with `photoFileId`.
 10. Show the Writing style profile and the Cover letter outline once more and apply corrections with `upsert_career_item` (reason `user_edit`). The profile can be edited again any time.
 
+### One-time bank import (replacing the Career bank with the user's bank files)
+
+Only when the user asks to load their bank files (one Markdown file per bank section) into the app in place of what is stored. Import otherwise only adds; this flow is the one replace, built from hide and save.
+
+1. Read every bank file and parse it with the parse rules below.
+2. `get_career_bank`. Show the user, per kind, how many items are stored now (not hidden) and how many you parsed, and list every line you could not place. Wait for their yes and apply their corrections first.
+3. Hide every stored item that is not hidden yet with `hide_career_item`, points and paragraphs included, except the contact details and the writing style (they cannot be hidden; the import updates them in place). Keep the list of ids you hid. If a hide fails, restore the ones you hid and stop.
+4. Save the whole parse in one `save_career_bank` call.
+5. If the save is refused, call `restore_career_item` (no `revisionId`) for every id on your list, so the bank is as it was, tell the user what was refused, fix the parse and start again from step 2.
+6. Ask the user to open the Bank page (`$BASE/bank` in their browser) and check it tab by tab against their bank files. Fix what they find with `upsert_career_item` (reason `user_edit`).
+
+Parse rules:
+
+1. Each heading of the skills file becomes the `category` of the skills under it. An "Advanced:" or "Intermediate:" prefix becomes `level`. The soft-skills line splits like a prefixed line; each item is a skill with category "Soft skills" and level null.
+2. A line with an "Advanced:" or "Intermediate:" prefix splits at top-level commas, a parenthesis kept with its item ("Python (pandas, NumPy), Go" is two skills). A line without a prefix is one entry. Which line a skill sat on is not kept.
+3. A trailing "(low)" on any item (skills, interests) becomes `meta.onRequest` true and is removed from the text.
+4. Each "How to use this file" block becomes the `section_note` of its section.
+5. A bare link gets `https://` in front.
+6. A date range like "(Mar 2024 - present)" becomes start 2024-03 and end null.
+7. A project's or entry's rule line (for example "Use for frontend and design-system roles") becomes its `meta.usageRule`.
+8. Each cover-letter group heading becomes a `group:` Bank tag on its outline sections, and each profile-statement group heading a `group:` Bank tag on its statements. The tag value is the heading text before any "(", lowercased, every run of characters outside a-z and 0-9 turned into one "_", with "_" trimmed from both ends ("Design, print and media" becomes `group:design_print_and_media`). A parenthetical in a heading becomes the `meta.usageRule` of each item under it.
+9. A sentence after a language entry's level (for example how to write the language on a CV in another language) becomes its `meta.usageRule`.
+10. Section notes stay word for word, except that "(low)" in their text becomes "On request", matching the items.
+11. Contact lines beyond the default email and phone become `details` rows (label, value, note).
+12. Anything you cannot place is listed for the user's review before saving, never dropped or guessed.
+
 ### Preparing an application
 
 Only when the user says to prepare an application for a Job. One preparation makes one packet version.
