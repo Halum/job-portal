@@ -447,6 +447,80 @@ describe('Target career banks through the Documents interface', () => {
     ).toBe('invalid_argument');
   });
 
+  it('hides, replaces and adds Profile statements for one Target only', async () => {
+    const user = '00000000-0000-4000-8000-00000000000c';
+    const target = '00000000-0000-4000-8000-0000000000ac';
+    const own = createDocuments(handle.db, {
+      hasTarget: (userId, targetId) => Promise.resolve(userId === user && targetId === target),
+    });
+    const setFor = (input: Omit<Parameters<Documents['setOverride']>[1], 'reason' | 'actor'>) =>
+      own.setOverride(user, { reason: 'user_edit', actor: 'user', ...input });
+    await own.importCareerBank(
+      user,
+      {
+        items: [
+          { kind: 'profile_statement', value: { text: 'Koch mit Herz.' } },
+          { kind: 'profile_statement', value: { text: 'Ruhig unter Druck.' } },
+        ],
+      },
+      'skill',
+    );
+    const [heart, calm] = (await own.getCareerBank(user)).profileStatements;
+    await setFor({ targetId: target, action: 'hide', itemId: heart?.id });
+    await setFor({
+      targetId: target,
+      action: 'replace',
+      itemId: calm?.id,
+      value: { text: 'Ruhig, auch am vollen Samstagabend.' },
+    });
+    const added = await setFor({
+      targetId: target,
+      action: 'add',
+      itemKind: 'profile_statement',
+      value: { text: 'Lernt schnell neue Rezepte.' },
+    });
+    const seen = (await own.getTargetCareerBank(user, target)).profileStatements;
+    expect(seen.map((s) => [s.id, s.source, s.text])).toEqual([
+      [heart?.id, 'hidden', 'Koch mit Herz.'],
+      [calm?.id, 'replaced', 'Ruhig, auch am vollen Samstagabend.'],
+      [added.id, 'added', 'Lernt schnell neue Rezepte.'],
+    ]);
+    expect((await own.getCareerBank(user)).profileStatements.map((s) => s.text)).toEqual([
+      'Koch mit Herz.',
+      'Ruhig unter Druck.',
+    ]);
+  });
+
+  it('refuses to hide, replace or add a Reference for a Target', async () => {
+    const reference = {
+      name: 'Max Muster',
+      title: 'Küchenchef',
+      organisation: 'Muster Küche GmbH',
+      relation: 'früherer Vorgesetzter',
+      email: null,
+      phone: null,
+    };
+    const item = await add(USER, 'reference', reference);
+    expect(await code(set(USER, { targetId: TARGET, action: 'hide', itemId: item.id }))).toBe(
+      'invalid_argument',
+    );
+    expect(
+      await code(
+        set(USER, { targetId: TARGET, action: 'replace', itemId: item.id, value: reference }),
+      ),
+    ).toBe('invalid_argument');
+    expect(
+      await code(
+        set(USER, {
+          targetId: TARGET,
+          action: 'add',
+          itemKind: 'reference' as Parameters<Documents['setOverride']>[1]['itemKind'],
+          value: reference,
+        }),
+      ),
+    ).toBe('invalid_argument');
+  });
+
   it("refuses a foreign or unknown Target and another user's item or override", async () => {
     const job = await add(USER, 'work_experience', work);
     const p = await add(USER, 'experience_point', point('T'), job.id);

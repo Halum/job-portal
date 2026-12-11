@@ -93,6 +93,8 @@ describe('Documents flow end to end', () => {
     coverLetterOutline: { paragraphs: Pt[] }[];
     letterGuide: { title: string; text: string }[];
     sectionNotes: { section: string; text: string }[];
+    profileStatements: { text: string; source?: string }[];
+    references: { name: string; email: string | null; source?: string }[];
     packet: {
       version: number;
       resumeOverCap: boolean;
@@ -176,6 +178,18 @@ describe('Documents flow end to end', () => {
         { kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } },
         { kind: 'letter_guide', value: { title: 'Format', text: 'Eine Seite, drei Absätze.' } },
         { kind: 'section_note', value: { section: 'skills', text: 'Höchstens zehn nennen.' } },
+        { kind: 'profile_statement', value: { text: 'Koch, der gern im Team arbeitet.' } },
+        {
+          kind: 'reference',
+          value: {
+            name: 'Max Muster',
+            title: 'Küchenchef',
+            organisation: 'Muster Küche GmbH',
+            relation: 'früherer Vorgesetzter',
+            email: null,
+            phone: null,
+          },
+        },
         {
           kind: 'project',
           value: { name: 'Saisonkalender', link: null, start: '2025-12', end: null },
@@ -224,6 +238,10 @@ describe('Documents flow end to end', () => {
     expect(bank.sectionNotes).toMatchObject([
       { section: 'skills', text: 'Höchstens zehn nennen.' },
     ]);
+    expect(view.profileStatements).toMatchObject([
+      { text: 'Koch, der gern im Team arbeitet.', source: 'inherited' },
+    ]);
+    expect(bank.references).toMatchObject([{ name: 'Max Muster', email: null }]);
     expect(view.projects).toMatchObject([
       {
         name: 'Saisonkalender',

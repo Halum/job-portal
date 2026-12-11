@@ -664,6 +664,98 @@ describe('Career bank items through the Documents interface', () => {
     ).toMatchObject({ section: 'letter_guide' });
   });
 
+  it('round-trips Profile statements: generic import, read, edit, hide, history and restore', async () => {
+    const user = '00000000-0000-4000-8000-00000000000c';
+    const counts = await docs.importCareerBank(
+      user,
+      {
+        items: [
+          {
+            kind: 'profile_statement',
+            value: {
+              text: 'Koch mit zehn Jahren Erfahrung.',
+              meta: { bankTags: ['group:kitchen'] },
+            },
+          },
+          { kind: 'profile_statement', value: { text: 'a'.repeat(1000) } },
+        ],
+      },
+      'skill',
+    );
+    expect(counts.items).toEqual({ profile_statement: 2 });
+    const statements = (await docs.getCareerBank(user)).profileStatements;
+    expect(statements.map((s) => [s.text.length, s.meta.bankTags, s.hidden])).toEqual([
+      [31, ['group:kitchen'], false],
+      [1000, [], false],
+    ]);
+    const id = statements[0]?.id ?? '';
+    await docs.upsertItem(user, {
+      itemKind: 'profile_statement',
+      itemId: id,
+      value: { text: 'Koch mit zwölf Jahren Erfahrung.' },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    expect(await code(add(user, 'profile_statement', { text: 'a'.repeat(1001) }))).toBe(
+      'invalid_argument',
+    );
+    await docs.hideItem(user, id, 'user');
+    expect((await docs.getCareerBank(user)).profileStatements[0]).toMatchObject({
+      text: 'Koch mit zwölf Jahren Erfahrung.',
+      hidden: true,
+    });
+    const history = await docs.listRevisions(user, id);
+    expect(history.map((r) => r.reason)).toEqual(['import', 'user_edit', 'hide']);
+    await docs.restoreItem(user, id, 'user', history[0]?.id);
+    expect((await docs.getCareerBank(user)).profileStatements[0]).toMatchObject({
+      text: 'Koch mit zehn Jahren Erfahrung.',
+      meta: { ...defaults, bankTags: ['group:kitchen'] },
+      hidden: false,
+    });
+  });
+
+  it('round-trips References with email and phone left out: generic import, read, edit, hide, history and restore', async () => {
+    const user = '00000000-0000-4000-8000-00000000000d';
+    const reference = {
+      name: 'Max Muster',
+      title: 'Küchenchef',
+      organisation: 'Muster Küche GmbH',
+      relation: 'früherer Vorgesetzter',
+      email: null,
+      phone: null,
+    };
+    const counts = await docs.importCareerBank(
+      user,
+      { items: [{ kind: 'reference', value: reference }] },
+      'skill',
+    );
+    expect(counts.items).toEqual({ reference: 1 });
+    const [stored] = (await docs.getCareerBank(user)).references;
+    expect(stored).toMatchObject({ ...reference, meta: defaults, hidden: false });
+    const id = stored?.id ?? '';
+    await docs.upsertItem(user, {
+      itemKind: 'reference',
+      itemId: id,
+      value: { ...reference, email: 'max@example.invalid', phone: '+49 000 000000' },
+      reason: 'user_edit',
+      actor: 'user',
+    });
+    expect((await docs.getCareerBank(user)).references[0]).toMatchObject({
+      email: 'max@example.invalid',
+      phone: '+49 000 000000',
+    });
+    expect(await code(add(user, 'reference', { ...reference, name: '' }))).toBe('invalid_argument');
+    await docs.hideItem(user, id, 'user');
+    expect((await docs.getCareerBank(user)).references[0]?.hidden).toBe(true);
+    const history = await docs.listRevisions(user, id);
+    expect(history.map((r) => r.reason)).toEqual(['import', 'user_edit', 'hide']);
+    await docs.restoreItem(user, id, 'user', history[0]?.id);
+    expect((await docs.getCareerBank(user)).references[0]).toMatchObject({
+      ...reference,
+      hidden: false,
+    });
+  });
+
   it('refuses an import with nothing in it and writes import revisions for every kind', async () => {
     const user = '00000000-0000-4000-8000-000000000003';
     expect(
