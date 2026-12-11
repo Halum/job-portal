@@ -7,6 +7,8 @@ export const CAREER_LIMITS = {
   paragraphText: 2000,
   /** A Cover letter guide item's text. */
   long: 4000,
+  /** A Section note's text. */
+  sectionNote: 2000,
   short: 200,
   labelLength: 60,
   labels: 20,
@@ -181,6 +183,30 @@ export const letterGuideValue = z.object({
 });
 export type LetterGuideValue = z.infer<typeof letterGuideValue>;
 
+/** The bank sections, in the order the Bank page shows them; a Section note names one. Only ever added to (ADR agent 0028). */
+export const BANK_SECTIONS = [
+  'contact',
+  'profile_statements',
+  'experience',
+  'projects',
+  'skills',
+  'soft_skills',
+  'education',
+  'languages',
+  'interests',
+  'references',
+  'letter_guide',
+  'letter_paragraphs',
+] as const;
+
+/** The stored value of a Section note: the user's instructions for one whole bank section, one per section. */
+export const sectionNoteValue = z.object({
+  section: z.enum(BANK_SECTIONS),
+  text: z.string().min(1).max(CAREER_LIMITS.sectionNote),
+  ...meta,
+});
+export type SectionNoteValue = z.infer<typeof sectionNoteValue>;
+
 /** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
 interface KindSpec {
   /** The zod schema of the stored value: the import, every edit, a restore and the read parse with it. */
@@ -304,6 +330,16 @@ export const CAREER_KINDS = {
     key: 'letterGuide',
     label: 'Cover letter guide item',
     description: '{title, text: up to 4000 characters}, one per guide section, in order',
+  },
+  section_note: {
+    schema: sectionNoteValue,
+    parents: [],
+    singleton: false,
+    overridable: false,
+    cap: BANK_SECTIONS.length,
+    key: 'sectionNotes',
+    label: 'Section note',
+    description: `{section: one of ${BANK_SECTIONS.join('|')}, text: up to 2000 characters}, one per section: a write to a section that has a note updates it and unhides it`,
   },
 } as const satisfies Record<string, KindSpec>;
 

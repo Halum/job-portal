@@ -92,6 +92,7 @@ describe('Documents flow end to end', () => {
     resumeEntries: { id: string }[];
     coverLetterOutline: { paragraphs: Pt[] }[];
     letterGuide: { title: string; text: string }[];
+    sectionNotes: { section: string; text: string }[];
     packet: {
       version: number;
       resumeOverCap: boolean;
@@ -174,6 +175,7 @@ describe('Documents flow end to end', () => {
       items: [
         { kind: 'interest', value: { text: 'Kräuter im eigenen Garten ziehen' } },
         { kind: 'letter_guide', value: { title: 'Format', text: 'Eine Seite, drei Absätze.' } },
+        { kind: 'section_note', value: { section: 'skills', text: 'Höchstens zehn nennen.' } },
         {
           kind: 'project',
           value: { name: 'Saisonkalender', link: null, start: '2025-12', end: null },
@@ -218,6 +220,9 @@ describe('Documents flow end to end', () => {
     });
     expect(bank.letterGuide).toMatchObject([
       { title: 'Format', text: 'Eine Seite, drei Absätze.' },
+    ]);
+    expect(bank.sectionNotes).toMatchObject([
+      { section: 'skills', text: 'Höchstens zehn nennen.' },
     ]);
     expect(view.projects).toMatchObject([
       {

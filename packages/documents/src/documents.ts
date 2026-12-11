@@ -412,6 +412,21 @@ async function checkPhoto(
   if (!photo) throw new DocumentsError('not_found', 'no uploaded photo with that file id');
 }
 
+/** The user's Section note for a section, hidden or not; the partial unique index allows one. */
+async function sectionNoteOf(tx: Tx, userId: string, section: unknown) {
+  const [note] = await tx
+    .select(itemColumns)
+    .from(careerItems)
+    .where(
+      and(
+        eq(careerItems.userId, userId),
+        eq(careerItems.kind, 'section_note'),
+        sql`${careerItems.value}->>'section' = ${String(section)}`,
+      ),
+    );
+  return note;
+}
+
 async function insertItem(
   tx: Tx,
   userId: string,
@@ -421,6 +436,11 @@ async function insertItem(
   reason: RevisionReason,
   actor: RevisionActor,
 ): Promise<CareerItem> {
+  if (kind === 'section_note') {
+    // One note per section: a second write, by import or upsert, updates the first and unhides it.
+    const existing = await sectionNoteOf(tx, userId, value.section);
+    if (existing) return changeItem(tx, userId, existing, { value, hidden: false }, reason, actor);
+  }
   const [last] = await tx
     .select({ position: careerItems.position })
     .from(careerItems)
@@ -451,6 +471,12 @@ async function changeItem(
   reason: RevisionReason,
   actor: RevisionActor,
 ): Promise<CareerItem> {
+  if (item.kind === 'section_note') {
+    const taken = await sectionNoteOf(tx, userId, change.value.section);
+    if (taken && taken.id !== item.id) {
+      throw new DocumentsError('invalid_argument', 'that section already has a Section note');
+    }
+  }
   await tx.update(careerItems).set(change).where(eq(careerItems.id, item.id));
   await revise(tx, userId, item, item.value, change.value, reason, actor);
   return { ...item, ...change };
