@@ -601,6 +601,69 @@ describe('Career bank items through the Documents interface', () => {
     });
   });
 
+  it('keeps one Section note per section: a second write updates the first and brings it back from hidden', async () => {
+    const user = '00000000-0000-4000-8000-00000000000b';
+    const note = (section: string, text: string) => ({
+      kind: 'section_note' as const,
+      value: { section, text },
+    });
+    const counts = await docs.importCareerBank(
+      user,
+      { items: [note('skills', 'Erst lesen.'), note('interests', 'Höchstens drei.')] },
+      'skill',
+    );
+    expect(counts.items).toEqual({ section_note: 2 });
+    const [skills, interests] = (await docs.getCareerBank(user)).sectionNotes;
+    expect(skills).toMatchObject({ section: 'skills', text: 'Erst lesen.', meta: defaults });
+    const skillsId = skills?.id ?? '';
+
+    // A second note for the section, through upsert, updates the first in place.
+    const updated = await add(user, 'section_note', { section: 'skills', text: 'Zuerst lesen.' });
+    expect(updated.id).toBe(skillsId);
+
+    // Hide all, then a second import brings the notes back, updated, without a database error.
+    await docs.hideItem(user, skillsId, 'skill');
+    await docs.hideItem(user, interests?.id ?? '', 'skill');
+    await docs.importCareerBank(
+      user,
+      { items: [note('skills', 'Neu lesen.'), note('interests', 'Höchstens zwei.')] },
+      'skill',
+    );
+    const notes = (await docs.getCareerBank(user)).sectionNotes;
+    expect(notes.map((n) => [n.id, n.section, n.text, n.hidden])).toEqual([
+      [skillsId, 'skills', 'Neu lesen.', false],
+      [interests?.id, 'interests', 'Höchstens zwei.', false],
+    ]);
+    expect((await docs.listRevisions(user, skillsId)).map((r) => r.reason)).toEqual([
+      'import',
+      'user_edit',
+      'hide',
+      'import',
+    ]);
+
+    // Editing a note by id onto a section that already has one is refused, not a database error.
+    expect(
+      await code(
+        docs.upsertItem(user, {
+          itemKind: 'section_note',
+          itemId: skillsId,
+          value: { section: 'interests', text: 'x' },
+          reason: 'user_edit',
+          actor: 'user',
+        }),
+      ),
+    ).toBe('invalid_argument');
+    expect(await code(add(user, 'section_note', { section: 'hobbies', text: 'x' }))).toBe(
+      'invalid_argument',
+    );
+    expect(
+      await code(add(user, 'section_note', { section: 'skills', text: 'a'.repeat(2001) })),
+    ).toBe('invalid_argument');
+    expect(
+      (await add(user, 'section_note', { section: 'letter_guide', text: 'a'.repeat(2000) })).value,
+    ).toMatchObject({ section: 'letter_guide' });
+  });
+
   it('refuses an import with nothing in it and writes import revisions for every kind', async () => {
     const user = '00000000-0000-4000-8000-000000000003';
     expect(

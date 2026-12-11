@@ -131,6 +131,10 @@ export const careerItems = documentsSchema.table(
     uniqueIndex('career_items_singleton')
       .on(t.userId, t.kind)
       .where(sql`${t.kind} in (${inList(SINGLETON_KINDS)})`),
+    // One Section note per user and section.
+    uniqueIndex('career_items_section_note')
+      .on(t.userId, sql`(${t.value}->>'section')`)
+      .where(sql`${t.kind} = 'section_note'`),
     check('career_items_kind', sql`${t.kind} in (${inList(CAREER_ITEM_KINDS)})`),
   ],
 );
