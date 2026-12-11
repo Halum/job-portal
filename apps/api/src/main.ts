@@ -26,7 +26,7 @@ const logger = createLogger({ level: config.logLevel, name: 'api' });
 await runMigrationsWithLock(config.databaseUrl, allMigrations, logger);
 const { db, close: closeDb } = createDb(config.databaseUrl);
 const accounts = createAccounts(db, config.mcpBearerToken);
-await accounts.seedUser(config.seedUserEmail);
+const seeded = await accounts.seedUser(config.seedUserEmail);
 
 // The API only reads: it has no sources, so it can show runs and jobs but never polls.
 const discovery = createDiscovery(db, [], logger);
@@ -86,6 +86,7 @@ const allowAddBoard = createRedisLimit(limiter.redis, {
 });
 const server = createApiServer({
   accounts,
+  bankUserId: seeded.id,
   documents: createDocuments(db, {
     hasTarget: async (userId, targetId) =>
       (await matching.listTargets(userId)).some((t) => t.id === targetId),

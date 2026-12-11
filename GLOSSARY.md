@@ -70,6 +70,7 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Cover letter paragraph**: one paragraph for a section of the Cover letter outline, labelled with its themes and skills, with an optional title and a mark for the section's default paragraph.
 - **Cover letter guide**: the user's rules for writing letters (golden rules, format defaults, templates), one item per guide section.
 - **Section note**: the user's instructions for one whole bank section ("how to use this section"), one per section.
+- **Bank page**: the read-only page that shows the Career bank, one tab per bank section.
 - **Writing style profile**: how the user writes: tone, sentence length, words used and avoided, salutation and sign-off.
 - **Target career bank**: one Target's view of the Career bank: everything inherited, changed only by Career bank overrides.
 - **Career bank override**: a change one Target makes to its Target career bank: hide an item, replace it, or add a Target-only item.
