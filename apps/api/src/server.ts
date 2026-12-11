@@ -56,7 +56,9 @@ export function createApiServer({ accounts, bankUserId, ...tools }: ApiDeps): Se
         res
           .writeHead(200, {
             'Content-Type': 'text/html; charset=utf-8',
-            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+            'Content-Security-Policy':
+              "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'",
+            'X-Content-Type-Options': 'nosniff',
             'Cache-Control': 'no-store',
           })
           .end(html);

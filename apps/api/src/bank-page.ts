@@ -10,7 +10,7 @@ import {
 } from '@job-portal/documents';
 
 /** One Career bank item as getCareerBank returns it, children under their keys. */
-type Node = Record<string, unknown> & { hidden: boolean; meta: ItemMeta };
+type PageItem = Record<string, unknown> & { hidden: boolean; meta: ItemMeta };
 
 const TITLES: Record<BankSection, string> = {
   contact: 'Contact',
@@ -37,8 +37,8 @@ const ENTITIES: Record<string, string> = {
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ENTITIES[c] ?? c);
 
 /** The visible items under a bank key: a list, or a singleton's one item or null. */
-const shown = (v: unknown): Node[] =>
-  (Array.isArray(v) ? (v as Node[]) : v ? [v as Node] : []).filter((n) => !n.hidden);
+const shown = (v: unknown): PageItem[] =>
+  (Array.isArray(v) ? (v as PageItem[]) : v ? [v as PageItem] : []).filter((n) => !n.hidden);
 
 function value(v: unknown): string {
   if (!Array.isArray(v)) return esc(String(v));
@@ -57,7 +57,7 @@ function fields(v: Record<string, unknown>, skip: ReadonlySet<string> = new Set(
     .join('');
 }
 
-function item(kind: CareerItemKind, node: Node): string {
+function item(kind: CareerItemKind, node: PageItem): string {
   const children = childKindsOf(kind);
   const skip = new Set(['id', 'hidden', 'meta', ...children.map((c) => CAREER_KINDS[c].key)]);
   const { onRequest, usageRule, bankTags } = node.meta;
@@ -78,7 +78,7 @@ const list = (items: string[]) =>
   items.length > 0 ? `<ul>${items.join('')}</ul>` : '<p>Nothing here.</p>';
 
 /** Cover letter sections under each of their group: Bank tags, untagged ones under Other, last. */
-function byGroup(entries: { kind: CareerItemKind; node: Node }[]): string {
+function byGroup(entries: { kind: CareerItemKind; node: PageItem }[]): string {
   const groups = new Map<string, string[]>();
   for (const { kind, node } of entries) {
     const tags = node.meta.bankTags.filter((t) => t.startsWith('group:'));
@@ -113,24 +113,26 @@ dd{margin:0;white-space:pre-wrap}
  * Plain HTML and CSS (tabs are anchors shown with :target), every text escaped, no JavaScript.
  */
 export function bankPage(bank: CareerBank): string {
-  const b = bank as unknown as Record<string, unknown>;
-  const notes = new Map(shown(b[CAREER_KINDS.section_note.key]).map((n) => [n.section, n.text]));
-  const entries = new Map<BankSection, { kind: CareerItemKind; node: Node }[]>(
+  const byKey = bank as unknown as Record<string, unknown>;
+  const notes = new Map(
+    shown(byKey[CAREER_KINDS.section_note.key]).map((n) => [n.section, n.text]),
+  );
+  const entries = new Map<BankSection, { kind: CareerItemKind; node: PageItem }[]>(
     BANK_SECTIONS.map((s) => [s, []]),
   );
   for (const kind of TOP_KINDS) {
-    for (const node of shown(b[CAREER_KINDS[kind].key])) {
+    for (const node of shown(byKey[CAREER_KINDS[kind].key])) {
       const section = CAREER_KINDS[kind].section(node);
       if (section) entries.get(section)?.push({ kind, node });
     }
   }
   const sections = BANK_SECTIONS.map((s) => {
     const note = notes.get(s);
-    const these = entries.get(s) ?? [];
+    const items = entries.get(s) ?? [];
     return [
       `<section id="${s}"><h2>${TITLES[s]}</h2>`,
       typeof note === 'string' ? `<p class="note">${esc(note)}</p>` : '',
-      s === 'letter_paragraphs' ? byGroup(these) : list(these.map((e) => item(e.kind, e.node))),
+      s === 'letter_paragraphs' ? byGroup(items) : list(items.map((e) => item(e.kind, e.node))),
       '</section>',
     ].join('');
   });

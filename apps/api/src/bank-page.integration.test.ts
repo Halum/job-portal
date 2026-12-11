@@ -86,6 +86,11 @@ describe('the Bank page', () => {
             ],
           },
           { name: 'Sign-off', paragraphs: [] },
+          {
+            name: 'Hidden section',
+            ...tags('group:tech'),
+            paragraphs: [{ text: 'Hidden paragraph', themes: [], skills: [] }],
+          },
           { name: 'Shared ending', ...tags('group:tech', 'group:odd_jobs'), paragraphs: [] },
         ],
         items: [
@@ -98,6 +103,13 @@ describe('the Bank page', () => {
               { kind: 'experience_point', value: { text: 'Built a recipe search', skills: [] } },
             ],
           },
+          {
+            kind: 'project',
+            value: { name: 'Hidden project', link: null, start: null, end: null },
+            children: [
+              { kind: 'experience_point', value: { text: 'Hidden project point', skills: [] } },
+            ],
+          },
         ],
       },
       'skill',
@@ -106,6 +118,13 @@ describe('the Bank page', () => {
     const hiddenRole = bank.workExperiences.find((w) => w.role === 'Old hidden role');
     if (!hiddenRole) throw new Error('seed failed');
     await documents.hideItem(userId, hiddenRole.id, 'user');
+    for (const hidden of [
+      bank.projects.find((p) => p.name === 'Hidden project'),
+      bank.coverLetterOutline.find((s) => s.name === 'Hidden section'),
+    ]) {
+      if (!hidden) throw new Error('seed failed');
+      await documents.hideItem(userId, hidden.id, 'user');
+    }
     const shown = bank.workExperiences.find((w) => w.role === 'Line cook');
     if (!shown) throw new Error('seed failed');
     await documents
@@ -159,6 +178,8 @@ describe('the Bank page', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('content-type')).toBe('text/html; charset=utf-8');
     expect(res.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect(res.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
     const html = await res.text();
     expect(html).not.toMatch(/<script/i);
     for (const section of BANK_SECTIONS) {
@@ -179,14 +200,22 @@ describe('the Bank page', () => {
     expect(tab(html, 'education')).toContain('Example University');
     expect(tab(html, 'interests')).toContain('group:outdoor');
 
+    /** True when the child text sits inside the item whose field ends with parent, before that item closes. */
+    const nested = (html: string, parent: string, child: string) => {
+      const from = html.indexOf(`${parent}</dd>`);
+      const item = html.slice(from, html.indexOf('</li>', from));
+      return from > -1 && item.includes(child, item.indexOf('<ul><li>'));
+    };
     const experience = tab(html, 'experience');
     expect(experience).toContain('Line cook');
     expect(experience).toContain('Prepared &lt;b&gt;sauces&lt;/b&gt; &amp; stocks');
-    expect(experience.indexOf('Prepared')).toBeGreaterThan(experience.indexOf('Line cook'));
+    expect(nested(experience, 'Example Bistro', 'Prepared')).toBe(true);
     expect(experience).not.toContain('Old hidden role');
     expect(experience).not.toContain('Point under a hidden role');
     expect(experience).not.toContain('Hidden point');
-    expect(tab(html, 'projects')).toContain('Built a recipe search');
+    const projects = tab(html, 'projects');
+    expect(nested(projects, 'Recipe tracker', 'Built a recipe search')).toBe(true);
+    expect(projects).not.toContain('Hidden project');
 
     const letters = tab(html, 'letter_paragraphs');
     expect(letters).toContain(
@@ -194,7 +223,9 @@ describe('the Bank page', () => {
     );
     const groups = letters.split('<h3>').slice(1);
     const group = (name: string) => groups.find((g) => g.startsWith(name)) ?? '';
-    expect(group('group:tech')).toContain('Opening');
+    expect(nested(group('group:tech'), 'Opening', 'I am applying')).toBe(true);
+    expect(letters).not.toContain('Hidden section');
+    expect(letters).not.toContain('Hidden paragraph');
     expect(group('group:tech')).toContain('Shared ending');
     expect(group('group:odd_jobs')).toContain('Shared ending');
     expect(group('group:odd_jobs')).not.toContain('Opening');
