@@ -43,6 +43,7 @@ describe('Documents flow end to end', () => {
     matching = createMatching(handle.db, { loadJobs: (u, ids) => discovery.listMatchable(u, ids) });
     server = createApiServer({
       accounts,
+      bankUserId: userId,
       documents: createDocuments(handle.db, {
         hasTarget: async (u, id) => (await matching.listTargets(u)).some((t) => t.id === id),
         hasJob: async (u, id) => (await discovery.getJob(u, id)) !== null,
@@ -326,6 +327,18 @@ describe('Documents flow end to end', () => {
     expect(resumeText).toContain('Bereitete täglich Gemüse');
     expect(resumeText).toContain('Messerführung');
     expect((await pdf(saved.packet.letterPdfFileId)).join(' ')).toContain('Brauerei Fröhlich');
+
+    // 5b. the Bank page shows the master bank without a token: the skill with its marks, the project's point
+    const page = await (await fetch(`${base}/bank`)).text();
+    for (const text of [
+      'Messerführung',
+      'On request',
+      'nur für Küchenjobs',
+      'Ordnete 60 Gemüse',
+      'Höchstens zehn nennen.',
+    ]) {
+      expect(page).toContain(text);
+    }
 
     // 6. the stored packet keeps the override as a source, and the sent mark shows in get_job
     const got = await call('get_application_packet', { jobId: job });

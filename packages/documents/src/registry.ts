@@ -227,6 +227,13 @@ export const sectionNoteValue = z.object({
   ...meta,
 });
 export type SectionNoteValue = z.infer<typeof sectionNoteValue>;
+export type BankSection = (typeof BANK_SECTIONS)[number];
+
+/** A Resume entry's section by its kind: a certificate shows under education, a skill in category "Soft skills" under soft skills. */
+const resumeEntrySection = (value: Record<string, unknown>): BankSection => {
+  if (value.kind === 'skill') return value.category === 'Soft skills' ? 'soft_skills' : 'skills';
+  return value.kind === 'language' ? 'languages' : 'education';
+};
 
 /** What every Career bank kind is: the registry the kind lists, check constraints, bank types, walks and tool descriptions derive from (ADR agent 0028). */
 interface KindSpec {
@@ -246,6 +253,8 @@ interface KindSpec {
   label: string;
   /** Its value in one line, for the tool descriptions. */
   description: string;
+  /** The bank section its items show under on the Bank page; null for a child kind (shown under its parent) or a kind the page leaves out. */
+  section: (value: Record<string, unknown>) => BankSection | null;
 }
 
 export const CAREER_KINDS = {
@@ -256,6 +265,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.experiences,
     key: 'workExperiences',
+    section: () => 'experience',
     label: 'Work experience',
     description: '{role, organisation, start, end|null, place|null}',
   },
@@ -266,6 +276,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.points,
     key: 'points',
+    section: () => null,
     label: 'Experience point',
     description: '{text, skills}',
   },
@@ -276,6 +287,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.entries,
     key: 'resumeEntries',
+    section: resumeEntrySection,
     label: 'Resume entry',
     description:
       '{kind: education|skill|language|certificate, ...fields of that kind; a skill also takes level advanced|intermediate|null and category|null; an education entry also takes link|null, the programme or university page}',
@@ -287,6 +299,7 @@ export const CAREER_KINDS = {
     overridable: false,
     cap: CAREER_LIMITS.sections,
     key: 'coverLetterOutline',
+    section: () => 'letter_paragraphs',
     label: 'Cover letter outline section',
     description: '{name}',
   },
@@ -297,6 +310,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.paragraphs,
     key: 'paragraphs',
+    section: () => null,
     label: 'Cover letter paragraph',
     description:
       '{text (up to 2000 characters, markers such as {slot} kept as written), themes, skills, title|null, isDefault: the paragraph to take for its section when nothing fits better (default false)}',
@@ -308,6 +322,7 @@ export const CAREER_KINDS = {
     overridable: false,
     cap: 1,
     key: 'writingStyle',
+    section: () => null,
     label: 'Writing style',
     description: '{tone, sentenceNotes, wordsUsed, wordsAvoided, salutation, signOff}',
   },
@@ -318,6 +333,7 @@ export const CAREER_KINDS = {
     overridable: false,
     cap: 1,
     key: 'contact',
+    section: () => 'contact',
     label: 'contact details',
     description:
       '{name, address, phone, email (the default ones), links, photoFileId: an uploaded photo or null, details: up to 30 {label, value, note|null} rows such as another email or a personal detail}',
@@ -329,6 +345,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.interests,
     key: 'interests',
+    section: () => 'interests',
     label: 'Interest',
     description: '{text}',
   },
@@ -339,6 +356,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.projects,
     key: 'projects',
+    section: () => 'projects',
     label: 'Project',
     description: '{name, link|null, start|null, end|null: null with a start while ongoing}',
   },
@@ -349,6 +367,7 @@ export const CAREER_KINDS = {
     overridable: false,
     cap: CAREER_LIMITS.guideItems,
     key: 'letterGuide',
+    section: () => 'letter_guide',
     label: 'Cover letter guide item',
     description: '{title, text: up to 4000 characters}, one per guide section, in order',
   },
@@ -359,6 +378,7 @@ export const CAREER_KINDS = {
     overridable: false,
     cap: BANK_SECTIONS.length,
     key: 'sectionNotes',
+    section: () => null,
     label: 'Section note',
     description: `{section: one of ${BANK_SECTIONS.join('|')}, text: up to 2000 characters}, one per section: a write to a section that has a note updates it and unhides it`,
   },
@@ -369,6 +389,7 @@ export const CAREER_KINDS = {
     overridable: true,
     cap: CAREER_LIMITS.profileStatements,
     key: 'profileStatements',
+    section: () => 'profile_statements',
     label: 'Profile statement',
     description: '{text}: one line of raw material for the profile summary',
   },
@@ -379,6 +400,7 @@ export const CAREER_KINDS = {
     overridable: false,
     cap: CAREER_LIMITS.references,
     key: 'references',
+    section: () => 'references',
     label: 'Reference',
     description: '{name, title, organisation, relation, email|null, phone|null}',
   },

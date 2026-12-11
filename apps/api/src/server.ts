@@ -2,6 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Accounts, User } from '@job-portal/accounts';
+import { bankPage } from './bank-page';
 import { handleFileRoute, isFilePath } from './file-routes';
 import { registerTools, type ToolDeps } from './tools';
 
@@ -36,13 +37,31 @@ function reply(res: ServerResponse, status: number, headers: Record<string, stri
  */
 export interface ApiDeps extends ToolDeps {
   accounts: Accounts;
+  /** The user whose Career bank GET /bank shows, with no login (ADR agent 0031: safe only on loopback). Left out: no Bank page. */
+  bankUserId?: string;
 }
 
-export function createApiServer({ accounts, ...tools }: ApiDeps): Server {
+export function createApiServer({ accounts, bankUserId, ...tools }: ApiDeps): Server {
   const { logger, documents } = tools;
   return createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname === '/bank' && bankUserId !== undefined) {
+        // Answered before the bearer check: the read-only Bank page has no login.
+        if (req.method !== 'GET') {
+          reply(res, 405, { Allow: 'GET' });
+          return;
+        }
+        const html = bankPage(await documents.getCareerBank(bankUserId));
+        res
+          .writeHead(200, {
+            'Content-Type': 'text/html; charset=utf-8',
+            'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'",
+            'Cache-Control': 'no-store',
+          })
+          .end(html);
+        return;
+      }
       const isFile = isFilePath(url.pathname);
       if (url.pathname !== '/mcp' && !isFile) {
         reply(res, 404);
