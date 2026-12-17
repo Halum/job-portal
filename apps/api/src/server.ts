@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { Accounts, User } from '@job-portal/accounts';
@@ -13,6 +14,8 @@ function buildMcpServer(user: User, deps: ToolDeps): McpServer {
 }
 
 const MAX_BODY_BYTES = 1024 * 1024;
+/** A database that has not answered by then counts as down. */
+const HEALTH_TIMEOUT_MS = 2000;
 
 class BodyTooLargeError extends Error {}
 
@@ -37,15 +40,41 @@ function reply(res: ServerResponse, status: number, headers: Record<string, stri
  */
 export interface ApiDeps extends ToolDeps {
   accounts: Accounts;
-  /** The user whose Career bank GET /bank shows, with no login (ADR agent 0031: safe only on loopback). Left out: no Bank page. */
+  /** The user whose Career bank GET /bank shows, with no login (ADR agent 0031 and 0032: private network only). Left out: no Bank page. */
   bankUserId?: string;
+  /** Rejects when the database does not answer; backs GET /health. Left out: no health route. */
+  checkDatabase?: () => Promise<void>;
 }
 
-export function createApiServer({ accounts, bankUserId, ...tools }: ApiDeps): Server {
+export function createApiServer({
+  accounts,
+  bankUserId,
+  checkDatabase,
+  ...tools
+}: ApiDeps): Server {
   const { logger, documents } = tools;
   return createServer((req, res) => {
     void (async () => {
       const url = new URL(req.url ?? '/', 'http://localhost');
+      if (url.pathname === '/health' && checkDatabase !== undefined) {
+        // Answered before the bearer check, with the status only: the deploy polls it.
+        if (req.method !== 'GET') {
+          reply(res, 405, { Allow: 'GET' });
+          return;
+        }
+        const healthy = await Promise.race([
+          checkDatabase().then(
+            () => true,
+            (err: unknown) => {
+              logger.warn({ err }, 'health check: the database did not answer');
+              return false;
+            },
+          ),
+          delay(HEALTH_TIMEOUT_MS, false, { ref: false }),
+        ]);
+        reply(res, healthy ? 200 : 503, { 'Cache-Control': 'no-store' });
+        return;
+      }
       if (url.pathname === '/bank' && bankUserId !== undefined) {
         // Answered before the bearer check: the read-only Bank page has no login.
         if (req.method !== 'GET') {

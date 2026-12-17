@@ -2,7 +2,7 @@ import { createAccounts } from '@job-portal/accounts';
 import { createAiLog } from '@job-portal/ai';
 import { createWatchlist } from '@job-portal/boards';
 import { loadConfig } from '@job-portal/config';
-import { createDb, runMigrationsWithLock } from '@job-portal/db';
+import { createDb, pingDb, runMigrationsWithLock } from '@job-portal/db';
 import { createMail } from '@job-portal/mail';
 import { createNotifications } from '@job-portal/notifications';
 import {
@@ -87,6 +87,7 @@ const allowAddBoard = createRedisLimit(limiter.redis, {
 const server = createApiServer({
   accounts,
   bankUserId: seeded.id,
+  checkDatabase: () => pingDb(db),
   documents: createDocuments(db, {
     hasTarget: async (userId, targetId) =>
       (await matching.listTargets(userId)).some((t) => t.id === targetId),

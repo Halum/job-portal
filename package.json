@@ -23,6 +23,9 @@
     "smoke": "pnpm --filter @job-portal/worker smoke",
     "dev:worker": "tsx watch --env-file-if-exists=.env apps/worker/src/main.ts"
   },
+  "dependencies": {
+    "tsx": "4.23.15"
+  },
   "devDependencies": {
     "@eslint/js": "10.0.1",
     "@testcontainers/postgresql": "12.2.2",
@@ -33,7 +36,6 @@
     "eslint-config-prettier": "10.1.8",
     "husky": "9.1.7",
     "prettier": "3.10.1",
-    "tsx": "4.23.15",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0",
     "vitest": "5.1.1"
