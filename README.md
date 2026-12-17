@@ -19,6 +19,18 @@ The API listens on `127.0.0.1` by default; set `HOST` (for example to the tailne
 
 Call the endpoint with `Authorization: Bearer <MCP_BEARER_TOKEN>`; the `whoami` tool returns the seeded user. Create a Target with `upsert_target` (keywords, locations, radius), set `BUNDESAGENTUR_INTERVAL_MINUTES` in `.env`, and the worker polls the Bundesagentur job board for it; `list_jobs` (also by `targetId`), `get_job` and `get_run_history` show the result.
 
+## Deploy
+
+A push to `main-automation` deploys through `.github/workflows/deploy-automation.yml` on the self-hosted runner. Postgres and Redis must already exist; the secret `ENV_FILE_AUTOMATION` holds the whole `.env`: the variables of `.env.example` (`DATABASE_URL`, `REDIS_URL` and `MCP_BEARER_TOKEN` are required) plus `BIND_ADDRESS`, the one private address the API is published on, at port 3200. The Bank page at `/bank` has no login, so never set a public address (ADR agent 0032). Put a value that contains `$` in single quotes: Compose expands it otherwise, and the deploy stops.
+
+By hand, with `.env` next to the file:
+
+```bash
+docker compose -f compose.prod.yaml up -d --build                    # the API only
+docker compose -f compose.prod.yaml --profile worker up -d --build   # the worker too (or COMPOSE_PROFILES=worker in .env)
+docker compose -f compose.prod.yaml --profile worker stop worker     # stops it; taking the profile away does not
+```
+
 ## Check
 
 ```bash

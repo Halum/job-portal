@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import postgres from 'postgres';
 import { drizzle, type PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 
@@ -11,6 +12,11 @@ export interface DbHandle {
 }
 
 export function createDb(databaseUrl: string): DbHandle {
-  const sql = postgres(databaseUrl);
-  return { db: drizzle(sql), close: () => sql.end({ timeout: 5 }) };
+  const client = postgres(databaseUrl);
+  return { db: drizzle(client), close: () => client.end({ timeout: 5 }) };
+}
+
+/** Resolves when the database answers a trivial query, rejects when it does not. */
+export async function pingDb(db: Db): Promise<void> {
+  await db.execute(sql`select 1`);
 }

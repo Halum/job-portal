@@ -7,6 +7,10 @@ on:
       - 'apps/**'
       - 'packages/**'
       - 'scripts/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.prod.yaml'
+      - '.github/workflows/deploy-automation.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -24,6 +28,10 @@ on:
       - 'apps/**'
       - 'packages/**'
       - 'scripts/**'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.prod.yaml'
+      - '.github/workflows/deploy-automation.yml'
       - 'package.json'
       - 'pnpm-lock.yaml'
       - 'pnpm-workspace.yaml'
@@ -91,6 +99,22 @@ jobs:
           for image in $TEST_IMAGES; do docker pull "$image"; done
           docker save -o ~/docker-images.tar $TEST_IMAGES
       - run: pnpm test:coverage
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the production compose file
+        run: |
+          touch .env
+          BIND_ADDRESS=127.0.0.1 docker compose -f compose.prod.yaml --profile worker config --quiet
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
 
   gitleaks:
     runs-on: ubuntu-latest

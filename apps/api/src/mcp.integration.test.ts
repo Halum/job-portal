@@ -8,7 +8,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import { createAccounts } from '@job-portal/accounts';
 import { createAiLog } from '@job-portal/ai';
 import { createWatchlist } from '@job-portal/boards';
-import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
+import { createDb, pingDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { ADD_JOB_LIMITS, createBundesagenturSource, createDiscovery } from '@job-portal/discovery';
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
@@ -17,7 +17,7 @@ import { createPipeline } from '@job-portal/pipeline';
 import { createTracker } from '@job-portal/tracker';
 import { createReview } from '@job-portal/review';
 import { createLogger } from '@job-portal/shared';
-import { createApiServer } from './server';
+import { createApiServer, type ApiDeps } from './server';
 
 const fixture = readFileSync(
   new URL(
@@ -35,6 +35,7 @@ const EMAIL = 'user@example.invalid';
 describe('MCP endpoint over real HTTP', () => {
   let container: StartedPostgreSqlContainer;
   let handle: DbHandle;
+  let deps: ApiDeps;
   let server: Server;
   let url: URL;
   let userId: string;
@@ -58,7 +59,8 @@ describe('MCP endpoint over real HTTP', () => {
         return new Set(ids.filter((id) => states.get(id)?.applicationStatus != null));
       },
     });
-    server = createApiServer({
+    deps = {
+      checkDatabase: () => pingDb(handle.db),
       documents: createDocuments(handle.db),
       review: createReview(handle.db),
       accounts,
@@ -73,7 +75,8 @@ describe('MCP endpoint over real HTTP', () => {
         allowAddBoard: () => Promise.resolve(true),
       },
       logger: createLogger({ level: 'silent' }),
-    });
+    };
+    server = createApiServer(deps);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = new URL(`http://127.0.0.1:${String((server.address() as AddressInfo).port)}/mcp`);
   });
@@ -95,6 +98,39 @@ describe('MCP endpoint over real HTTP', () => {
     );
     return client;
   }
+
+  /** GET /health of a server whose database check is the given one. */
+  async function healthWith(checkDatabase: () => Promise<void>): Promise<Response> {
+    const other = createApiServer({ ...deps, checkDatabase });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    try {
+      const { port } = other.address() as AddressInfo;
+      return await fetch(`http://127.0.0.1:${String(port)}/health`);
+    } finally {
+      other.closeAllConnections();
+      await new Promise((resolve) => other.close(resolve));
+    }
+  }
+
+  it('GET /health answers 200 with no body and no token while the database answers', async () => {
+    const res = await fetch(new URL('/health', url));
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe('');
+    expect((await fetch(new URL('/health', url), { method: 'POST' })).status).toBe(405);
+  });
+
+  it('GET /health answers 503 with no detail when the database is unreachable', async () => {
+    const down = createDb('postgres://nobody:nothing@127.0.0.1:1/none');
+    const res = await healthWith(() => pingDb(down.db));
+    expect(res.status).toBe(503);
+    expect(res.headers.get('content-length') ?? '0').toBe('0');
+    await down.close();
+  });
+
+  it('GET /health answers 503 when the database never answers', async () => {
+    const res = await healthWith(() => new Promise<void>(() => undefined));
+    expect(res.status).toBe(503);
+  });
 
   it('lists the tools', async () => {
     const client = await connect();

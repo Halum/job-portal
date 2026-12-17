@@ -18,12 +18,12 @@
     "@job-portal/pipeline": "workspace:*",
     "@job-portal/review": "workspace:*",
     "@job-portal/shared": "workspace:*",
+    "@job-portal/tracker": "workspace:*",
     "bullmq": "6.7.10",
     "ioredis": "5.11.1"
   },
   "devDependencies": {
     "@job-portal/api": "workspace:*",
-    "@job-portal/tracker": "workspace:*",
     "@modelcontextprotocol/sdk": "1.32.2"
   },
   "scripts": {

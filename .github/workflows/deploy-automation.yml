@@ -1,0 +1,94 @@
+name: Deploy automation
+
+# CI logs are public. No step prints the env file, a page of the app, container logs or the bind address.
+on:
+  push:
+    branches: [main-automation]
+    paths:
+      - 'apps/**'
+      - 'packages/**'
+      - '!**/*.md'
+      - 'scripts/**'
+      - 'package.json'
+      - 'pnpm-lock.yaml'
+      - 'pnpm-workspace.yaml'
+      - 'tsconfig*.json'
+      - '.nvmrc'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'compose.prod.yaml'
+      - '.github/workflows/deploy-automation.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-automation
+
+env:
+  APP_DIR: /root/job-hunter-deployed
+  COMPOSE_FILE: compose.prod.yaml
+  # Wins over a COMPOSE_PROJECT_NAME in .env, which would override `name:` and could hit the old app's project.
+  COMPOSE_PROJECT_NAME: job-hunter
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Sync code to the app directory
+        run: |
+          mkdir -p "$APP_DIR"
+          rsync -a --delete --exclude .git --exclude node_modules --exclude .env ./ "$APP_DIR/"
+
+      - name: Write .env from the secret
+        env:
+          ENV_FILE_AUTOMATION: ${{ secrets.ENV_FILE_AUTOMATION }}
+        run: |
+          test -n "$ENV_FILE_AUTOMATION" || { echo "The secret ENV_FILE_AUTOMATION is not set"; exit 1; }
+          umask 077
+          printf '%s\n' "$ENV_FILE_AUTOMATION" > "$APP_DIR/.env"
+
+      # Compose quotes the offending env line in its errors, and warns with the text after an unquoted $ while
+      # exiting 0. Any output fails the deploy here, unseen, so no later compose command can print it.
+      - name: Check the compose file and .env
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          if ! out=$(docker compose config --quiet 2>&1) || [ -n "$out" ]; then
+            echo "compose config failed or warned; run 'docker compose -f compose.prod.yaml config --quiet' on the host"
+            echo "(a .env value with a dollar sign needs single quotes)"
+            exit 1
+          fi
+
+      - name: Build
+        working-directory: ${{ env.APP_DIR }}
+        run: docker compose build
+
+      # No migrate step: the API migrates on start under an advisory lock.
+      # A failed port binding names the address, so the output is dropped.
+      - name: Start
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          docker compose up -d > /dev/null 2>&1 || {
+            echo "compose up failed; read the reason on the host"
+            docker compose ps --all --format '{{.Service}} {{.State}} exit={{.ExitCode}}'
+            exit 1
+          }
+
+      - name: Wait for /health
+        working-directory: ${{ env.APP_DIR }}
+        run: |
+          for _ in $(seq 1 30); do
+            # BIND_ADDRESS:3200, read from the running container.
+            address=$(docker compose port api 3000 2> /dev/null) || address=
+            if [ -n "$address" ] && curl -sf -m 5 -o /dev/null "http://$address/health" 2> /dev/null; then
+              echo "healthy"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "not healthy; read the container logs on the host"
+          docker compose ps --all --format '{{.Service}} {{.State}} exit={{.ExitCode}}'
+          exit 1
