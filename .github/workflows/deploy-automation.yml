@@ -28,6 +28,8 @@ concurrency:
 env:
   APP_DIR: /root/job-hunter-deployed
   COMPOSE_FILE: compose.prod.yaml
+  # Wins over a COMPOSE_PROJECT_NAME in .env, which would override `name:` and could hit the old app's project.
+  COMPOSE_PROJECT_NAME: job-hunter
 
 jobs:
   deploy:
@@ -49,14 +51,16 @@ jobs:
           umask 077
           printf '%s\n' "$ENV_FILE_AUTOMATION" > "$APP_DIR/.env"
 
-      # Compose quotes the offending env line in its errors, so they are dropped here.
+      # Compose quotes the offending env line in its errors, and warns with the text after an unquoted $ while
+      # exiting 0. Any output fails the deploy here, unseen, so no later compose command can print it.
       - name: Check the compose file and .env
         working-directory: ${{ env.APP_DIR }}
         run: |
-          docker compose config --quiet > /dev/null 2>&1 || {
-            echo "compose config failed; run 'docker compose -f compose.prod.yaml config --quiet' on the host"
+          if ! out=$(docker compose config --quiet 2>&1) || [ -n "$out" ]; then
+            echo "compose config failed or warned; run 'docker compose -f compose.prod.yaml config --quiet' on the host"
+            echo "(a .env value with a dollar sign needs single quotes)"
             exit 1
-          }
+          fi
 
       - name: Build
         working-directory: ${{ env.APP_DIR }}
