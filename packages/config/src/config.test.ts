@@ -28,6 +28,7 @@ describe('loadConfig', () => {
       prerankTopN: 20,
       boardRequestsPerSecond: 2,
       ai: null,
+      aiBackup: null,
       aiMaxCallsPerRun: 50,
       aiMergeJaccard: 0.6,
       aiMergeMaxCallsPerRun: 20,
@@ -407,6 +408,51 @@ describe('loadConfig', () => {
     });
   });
 
+  describe('backup AI runner', () => {
+    const th = {
+      ...valid,
+      AI_RUNNER: 'tokenharbor',
+      TOKENHARBOR_API_KEY: 'k',
+      TOKENHARBOR_MODEL: 'm',
+    };
+
+    it('is off until its key and model are set', () => {
+      expect(loadConfig(th).aiBackup).toBeNull();
+      expect(
+        loadConfig({ ...th, AI_BACKUP_OPENROUTER_API_KEY: '', AI_BACKUP_OPENROUTER_MODEL: '' })
+          .aiBackup,
+      ).toBeNull();
+    });
+
+    it('reads an OpenRouter backup with its own key and model', () => {
+      const config = loadConfig({
+        ...th,
+        AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
+        AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
+        AI_FEATURE_MODELS: 'ai_merge=vendor/feature',
+      });
+      expect(config.aiBackup).toEqual({ apiKey: 'placeholder-backup-key', model: 'vendor/backup' });
+    });
+
+    it.each([
+      [{ AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key' }, 'AI_BACKUP_OPENROUTER_MODEL'],
+      [{ AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup' }, 'AI_BACKUP_OPENROUTER_API_KEY'],
+    ])('needs both: %j fails naming %s', (extra, name) => {
+      expect(() => loadConfig({ ...th, ...extra })).toThrow(name);
+      expect(() => loadConfig({ ...th, ...extra })).not.toThrow('placeholder-backup-key');
+    });
+
+    it('is refused without AI_RUNNER', () => {
+      expect(() =>
+        loadConfig({
+          ...valid,
+          AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
+          AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
+        }),
+      ).toThrow('AI_BACKUP_OPENROUTER_API_KEY: only with AI_RUNNER set');
+    });
+  });
+
   describe('AI call cap per run', () => {
     it('defaults to 50, reads an override and needs an integer of at least 1', () => {
       expect(loadConfig(valid).aiMaxCallsPerRun).toBe(50);
@@ -586,6 +632,8 @@ describe('secretValues', () => {
       AI_RUNNER: 'openrouter',
       OPENROUTER_API_KEY: 'placeholder-ai-key',
       OPENROUTER_MODEL: 'vendor/model',
+      AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
+      AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
       JSEARCH_INTERVAL_MINUTES: '60',
       OPENWEBNINJA_API_KEYS: 'test-key-1,test-key-2',
       GMAIL_CLIENT_ID: 'placeholder-client-id',
@@ -601,6 +649,7 @@ describe('secretValues', () => {
         valid.MCP_BEARER_TOKEN,
         'owner@example.invalid',
         'placeholder-ai-key',
+        'placeholder-backup-key',
         'test-key-1',
         'test-key-2',
         'placeholder-client-id',

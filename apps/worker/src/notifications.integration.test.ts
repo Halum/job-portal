@@ -66,6 +66,8 @@ describe('digest candidates and merged-away Jobs', () => {
           ),
           model: 'vendor/model',
           costUsd: null,
+          runner: 'openrouter',
+          failed: [],
         }),
     };
     const matching = createMatching(handle.db, {

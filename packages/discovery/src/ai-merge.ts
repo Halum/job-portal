@@ -316,9 +316,21 @@ export function createAiMerge(db: Db, deps: AiMergeDeps): AiMerge {
               );
             } catch (err) {
               const cls = err instanceof AiError ? err.errorClass : 'request';
-              result.errors.push(`AI merge check failed (${cls}) for a pair of Jobs`);
+              // One line per failed attempt, naming its runner: the Pipeline opens ai:<runner>:<class> from it.
+              const attempts = err instanceof AiError ? err.attempts : [];
+              if (attempts.length === 0)
+                result.errors.push(`AI merge check failed (${cls}) for a pair of Jobs`);
+              for (const f of attempts)
+                result.errors.push(
+                  `AI merge check failed (${f.errorClass}) on ${f.runner} for a pair of Jobs`,
+                );
               return isRunnerWide(cls) ? 'runner_failed' : 'pair_failed';
             }
+            // The backup answered: the primary's failed attempt still opens its failure type.
+            for (const f of out.failed)
+              result.errors.push(
+                `AI merge check failed (${f.errorClass}) on ${f.runner} for a pair of Jobs`,
+              );
             if (out.costUsd !== null) result.costUsd = (result.costUsd ?? 0) + out.costUsd;
             if (out.value.same) {
               // Same transaction as the check: a crash cannot leave an answered pair that is asked again.

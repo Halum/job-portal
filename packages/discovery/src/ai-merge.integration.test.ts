@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
-import { AiError, type Ai } from '@job-portal/ai';
+import { AiError, type Ai, type FailedAttempt } from '@job-portal/ai';
 import { createReview, mergeSubject, reviewMigrations, type Review } from '@job-portal/review';
 import {
   createAiMerge,
@@ -52,6 +52,7 @@ describe('AI merge against real Postgres and a faked runner', () => {
   let model = 'vendor/model-a';
   let calls = 0;
   let applied = new Set<string>();
+  let failed: FailedAttempt[] = [];
 
   const ai: Ai = {
     run(_user, feature, prompt, parse) {
@@ -63,6 +64,8 @@ describe('AI merge against real Postgres and a faked runner', () => {
         value: parse(JSON.stringify({ same: a, reason: 'r' })),
         model,
         costUsd: 0.01,
+        runner: 'openrouter',
+        failed,
       });
     },
   };
@@ -108,7 +111,39 @@ describe('AI merge against real Postgres and a faked runner', () => {
     model = 'vendor/model-a';
     calls = 0;
     applied = new Set();
+    failed = [];
   };
+
+  it('names the runner of every failed attempt, also when the backup answered', async () => {
+    reset();
+    const user = fresh();
+    const { merge } = await setup(user, [
+      posting('a'),
+      posting('b', { title: 'Alpha Developer Backend Senior' }),
+    ]);
+    failed = [{ runner: 'tokenharbor', errorClass: 'rate_limit' }];
+    const covered = await merge.run(user);
+    expect(covered).toMatchObject({ calls: 1, items: 1 });
+    expect(covered.errors).toEqual([
+      'AI merge check failed (rate_limit) on tokenharbor for a pair of Jobs',
+    ]);
+
+    const other = fresh();
+    const both = await setup(other, [
+      posting('a'),
+      posting('b', { title: 'Alpha Developer Backend Senior' }),
+    ]);
+    answer = () =>
+      new AiError('timeout', 'slow', undefined, [
+        { runner: 'tokenharbor', errorClass: 'auth' },
+        { runner: 'openrouter', errorClass: 'timeout' },
+      ]);
+    const down = await both.merge.run(other);
+    expect(down.errors).toEqual([
+      'AI merge check failed (auth) on tokenharbor for a pair of Jobs',
+      'AI merge check failed (timeout) on openrouter for a pair of Jobs',
+    ]);
+  });
 
   it('a near match creates one ai_merge item with the model and merges nothing', async () => {
     reset();

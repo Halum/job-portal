@@ -37,7 +37,13 @@ describe('fit scoring against real Postgres', () => {
     async run(_user, _feature, prompt, parse) {
       prompts.push(prompt);
       const text = await respond(prompt);
-      return { value: parse(text), model: 'vendor/model', costUsd: cost };
+      return {
+        value: parse(text),
+        model: 'vendor/model',
+        costUsd: cost,
+        runner: 'openrouter',
+        failed: [],
+      };
     },
   };
   const make = (deps: { ai?: Ai | null; maxCallsPerPass?: number } = {}): Matching =>

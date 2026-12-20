@@ -31,7 +31,7 @@ Context fields come from `withLogContext` and appear on every line written insid
 | `run.stale` | warn | `stale`: runs failed as lost on worker start |
 | `source.request` | info, warn when not 200 | `api`, `keyPosition`, `publisher`, `status`, `failure`, `jobsReturned`, `durationMs` (never the key or the query text). Only the JSearch, LinkedIn and Indeed APIs write it. Bundesagentur, bambase and the ATS boards write no line per request: their failures show as `errors` on `run.end` |
 | `discovery.posting_failed` | warn | `sourceId`, `sourcePostingId`, `err`: one Posting could not be stored |
-| `ai.call` | info, warn on error | `runner`, `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, ai_merge only: the fit_score prompt holds the Target's search keywords and a mail_classify answer is about the owner's mail) |
+| `ai.call` | info, warn on error | one line per attempt: `runner` (the primary, or `openrouter` for the backup that answered after a runner-wide failure, ADR agent 0036), `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, ai_merge only: the fit_score prompt holds the Target's search keywords and a mail_classify answer is about the owner's mail) |
 | `notify.send` | info | `digestSent`, `alertsSent`, `unsent` (outcomes), `failing`, `checked` (how many failure types the run reported and checked, its inputs) |
 | `notify.send_failed` | warn | `attempt`, `reason` for a webhook try, or `err` when a status line could not be stored (never the webhook address) |
 | `mail.poll` | info | `status`, `seen`, `applied`, `noted`, `review`, `unmatched`, `ignored`, `aiCalls`, `durationMs` |
@@ -99,6 +99,12 @@ Which Job failed to score: the `ai.call` lines with `feature="fit_score"` and `o
 
 ```logql
 {service="worker"} | json | event="ai.call" | feature="fit_score" | outcome="error"
+```
+
+Did the backup answer: `ai.call` lines with `runner="openrouter"` while the primary is another runner. The primary's failure stays an error line `... failed (<class>) on <runner> for ...` on `run.end` and opens its failure type `ai:<runner>:<class>`.
+
+```logql
+{service="worker"} | json | event="ai.call" | runner="openrouter"
 ```
 
 Which API key slot is refused: `source.request` lines with `status` 429, 401 or 403, by `api` and `keyPosition`.

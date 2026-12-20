@@ -410,6 +410,7 @@ describe('pipeline against real Postgres', () => {
       sink: Report[],
       scoring?: { calls: number; errors: string[] },
       afterRun: () => Promise<void> = () => Promise.resolve(),
+      merge?: { calls: number; errors: string[] },
     ): ReturnType<typeof createPipeline> =>
       createPipeline(
         handle.db,
@@ -423,6 +424,20 @@ describe('pipeline against real Postgres', () => {
             },
           },
           aiRunnerName: 'openrouter',
+          ...(merge
+            ? {
+                aiMerge: {
+                  run: () =>
+                    Promise.resolve({
+                      asked: merge.calls,
+                      calls: merge.calls,
+                      items: 0,
+                      costUsd: null,
+                      errors: merge.errors,
+                    }),
+                },
+              }
+            : {}),
           ...(scoring
             ? {
                 scoring: {
@@ -478,6 +493,37 @@ describe('pipeline against real Postgres', () => {
       const idle: Report[] = [];
       await withNotifications(idle, { calls: 0, errors: [] }).execute(USER, 'src-n2b');
       expect(idle[0]?.checked).toEqual(['source:src-n2b', 'board:src-n2b:']);
+    });
+
+    it('opens the failure type of the runner each AI line names: a primary the backup covered and a failing backup', async () => {
+      poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+      const reports: Report[] = [];
+      await withNotifications(reports, {
+        calls: 2,
+        errors: [
+          'fit score failed (rate_limit) on tokenharbor for a Job and Target',
+          'job facts failed (auth) on tokenharbor for a Job',
+          'job facts failed (timeout) on openrouter for a Job',
+        ],
+      }).execute(USER, 'src-n5');
+      expect(reports[0]?.failing.sort()).toEqual([
+        'ai:openrouter:timeout',
+        'ai:tokenharbor:auth',
+        'ai:tokenharbor:rate_limit',
+      ]);
+    });
+
+    it('opens the primary failure type of a merge check the backup answered, and checks the AI types when only merge checks ran', async () => {
+      poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+      const reports: Report[] = [];
+      await withNotifications(reports, undefined, undefined, {
+        calls: 1,
+        errors: ['AI merge check failed (rate_limit) on tokenharbor for a pair of Jobs'],
+      }).execute(USER, 'src-n6');
+      expect(reports[0]).toMatchObject({
+        failing: ['ai:tokenharbor:rate_limit'],
+        checked: ['source:src-n6', 'board:src-n6:', 'ai:'],
+      });
     });
 
     it('a failed run is a failing source and checks nothing else, since boards and the runner were not reached', async () => {
