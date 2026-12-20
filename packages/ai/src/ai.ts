@@ -4,6 +4,8 @@ import type { Logger } from '@job-portal/shared';
 import {
   AiError,
   SNIPPET_CHARS,
+  isRunnerWide,
+  type FailedAttempt,
   type AiFeature,
   type AiResult,
   type AiRunner,
@@ -83,16 +85,22 @@ export function createAiLog(db: Db): AiLog {
 
 export interface AiOutput<T> {
   value: T;
+  /** The runner that answered (the backup when the primary failed). */
+  runner: string;
   /** The model that answered, as the runner reports it. */
   model: string;
-  /** What the call cost where the runner reports it; null when unknown. */
+  /** What every attempt cost where the runners report it; null when none reported a cost. */
   costUsd: number | null;
+  /** Attempts that failed before the answer: the primary, when the backup answered. */
+  failed: FailedAttempt[];
 }
 
 export interface Ai {
   /**
    * One logged AI call: sends the prompt, parses the answer with `parse` (which throws on a bad one)
-   * and records the call. Throws an AiError, after logging it, when the call or the parse fails.
+   * and records each attempt. A runner-wide failure of the primary is tried once on the backup, for every
+   * feature but mail_classify. Throws an AiError, after logging it, when the call or the parse fails; its
+   * `attempts` names every failed attempt.
    */
   run: <T>(
     userId: string,
@@ -108,74 +116,110 @@ export interface Ai {
  */
 const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['ai_merge']);
 
+/** The owner's mail never goes to a runner it was not meant for. */
+const NO_BACKUP_FEATURES: ReadonlySet<AiFeature> = new Set(['mail_classify']);
+
 /**
- * `logger` gets one ai.call line per call, the same values as the call table plus the Job and Target of the
- * log context; an unusable ai_merge answer adds its first characters, a fit_score or mail_classify answer never.
+ * `logger` gets one ai.call line per attempt, the same values as the call table plus the Job and Target of
+ * the log context; an unusable ai_merge answer adds its first characters, a fit_score or mail_classify answer
+ * never. `backup` answers when the primary fails runner-wide (isRunnerWide), with its own model: the feature
+ * models are the primary's.
  */
 export function createAi(
   log: AiLog,
   runner: AiRunner,
   featureModels: FeatureModels = {},
   logger?: Logger,
+  backup?: AiRunner,
 ): Ai {
   return {
-    async run(userId, feature, prompt, parse) {
-      const started = Date.now();
-      const base = { runner: runner.name, feature };
-      const model = featureModels[feature];
-      const record = async (
-        call: Omit<CallRecord, 'createdAt'>,
-        snippet?: string,
-      ): Promise<void> => {
-        await log.record(userId, call);
-        const quoted =
-          call.errorClass === 'bad_output' && snippet !== undefined && SNIPPET_FEATURES.has(feature)
-            ? { snippet: snippet.slice(0, SNIPPET_CHARS) }
-            : {};
-        logger?.[call.outcome === 'ok' ? 'info' : 'warn'](
-          { event: 'ai.call', ...call, ...quoted },
-          'AI call',
-        );
+    async run<T>(userId: string, feature: AiFeature, prompt: string, parse: (text: string) => T) {
+      const attempt = async (
+        r: AiRunner,
+        model: string | undefined,
+      ): Promise<{ value: T; result: AiResult }> => {
+        const started = Date.now();
+        const base = { runner: r.name, feature };
+        const record = async (
+          call: Omit<CallRecord, 'createdAt'>,
+          snippet?: string,
+        ): Promise<void> => {
+          await log.record(userId, call);
+          const quoted =
+            call.errorClass === 'bad_output' &&
+            snippet !== undefined &&
+            SNIPPET_FEATURES.has(feature)
+              ? { snippet: snippet.slice(0, SNIPPET_CHARS) }
+              : {};
+          logger?.[call.outcome === 'ok' ? 'info' : 'warn'](
+            { event: 'ai.call', ...call, ...quoted },
+            'AI call',
+          );
+        };
+        let result: AiResult;
+        try {
+          result = await r.complete(prompt, model);
+        } catch (err) {
+          const error =
+            err instanceof AiError ? err : new AiError('request', 'unexpected runner failure');
+          await record(
+            {
+              ...base,
+              model: model ?? r.model,
+              inputTokens: null,
+              outputTokens: null,
+              costUsd: null,
+              durationMs: Date.now() - started,
+              outcome: 'error',
+              errorClass: error.errorClass,
+            },
+            error.snippet,
+          );
+          throw error;
+        }
+        const usage = {
+          ...base,
+          model: result.model,
+          inputTokens: result.inputTokens,
+          outputTokens: result.outputTokens,
+          costUsd: result.costUsd,
+          durationMs: Date.now() - started,
+        };
+        let value: T;
+        try {
+          value = parse(result.text);
+        } catch {
+          // The call was paid for even though its answer is no use: keep its tokens and cost.
+          await record({ ...usage, outcome: 'error', errorClass: 'bad_output' }, result.text);
+          throw new AiError('bad_output', 'the answer did not match the expected shape');
+        }
+        await record({ ...usage, outcome: 'ok', errorClass: null });
+        return { value, result };
       };
-      let result: AiResult;
+      const failed: FailedAttempt[] = [];
+      const fail = (err: AiError, r: AiRunner): AiError => {
+        failed.push({ runner: r.name, errorClass: err.errorClass });
+        return new AiError(err.errorClass, err.message, err.snippet, [...failed]);
+      };
+      let answered: { value: T; result: AiResult };
+      let by = runner;
       try {
-        result = await runner.complete(prompt, model);
+        answered = await attempt(runner, featureModels[feature]);
       } catch (err) {
-        const error =
-          err instanceof AiError ? err : new AiError('request', 'unexpected runner failure');
-        await record(
-          {
-            ...base,
-            model: model ?? runner.model,
-            inputTokens: null,
-            outputTokens: null,
-            costUsd: null,
-            durationMs: Date.now() - started,
-            outcome: 'error',
-            errorClass: error.errorClass,
-          },
-          error.snippet,
-        );
-        throw error;
+        if (!(err instanceof AiError)) throw err;
+        const primaryError = fail(err, runner);
+        if (!backup || NO_BACKUP_FEATURES.has(feature) || !isRunnerWide(err.errorClass))
+          throw primaryError;
+        by = backup;
+        try {
+          answered = await attempt(backup, undefined);
+        } catch (backupErr) {
+          if (!(backupErr instanceof AiError)) throw backupErr;
+          throw fail(backupErr, backup);
+        }
       }
-      const usage = {
-        ...base,
-        model: result.model,
-        inputTokens: result.inputTokens,
-        outputTokens: result.outputTokens,
-        costUsd: result.costUsd,
-        durationMs: Date.now() - started,
-      };
-      let value: ReturnType<typeof parse>;
-      try {
-        value = parse(result.text);
-      } catch {
-        // The call was paid for even though its answer is no use: keep its tokens and cost.
-        await record({ ...usage, outcome: 'error', errorClass: 'bad_output' }, result.text);
-        throw new AiError('bad_output', 'the answer did not match the expected shape');
-      }
-      await record({ ...usage, outcome: 'ok', errorClass: null });
-      return { value, model: result.model, costUsd: result.costUsd };
+      const { value, result } = answered;
+      return { value, runner: by.name, model: result.model, costUsd: result.costUsd, failed };
     },
   };
 }

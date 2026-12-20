@@ -480,6 +480,24 @@ describe('pipeline against real Postgres', () => {
       expect(idle[0]?.checked).toEqual(['source:src-n2b', 'board:src-n2b:']);
     });
 
+    it('opens the failure type of the runner each AI line names: a primary the backup covered and a failing backup', async () => {
+      poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+      const reports: Report[] = [];
+      await withNotifications(reports, {
+        calls: 2,
+        errors: [
+          'fit score failed (rate_limit) on tokenharbor for a Job and Target',
+          'job facts failed (auth) on tokenharbor for a Job',
+          'job facts failed (timeout) on openrouter for a Job',
+        ],
+      }).execute(USER, 'src-n5');
+      expect(reports[0]?.failing.sort()).toEqual([
+        'ai:openrouter:timeout',
+        'ai:tokenharbor:auth',
+        'ai:tokenharbor:rate_limit',
+      ]);
+    });
+
     it('a failed run is a failing source and checks nothing else, since boards and the runner were not reached', async () => {
       poll = () => Promise.reject(new Error('source is down'));
       const reports: Report[] = [];

@@ -120,7 +120,7 @@ const envSchema = z
     LEVER_INTERVAL_MINUTES: optionalInterval,
     ASHBY_INTERVAL_MINUTES: optionalInterval,
     BOARD_REQUESTS_PER_SECOND: z.coerce.number().positive().default(2),
-    // The AI runner for fit scoring; unset means no scoring. No fallback between runners.
+    // The AI runner for the AI features; unset means none run.
     AI_RUNNER: z.preprocess(
       (v) => (v === '' ? undefined : v),
       z.enum(['openrouter', 'tokenharbor', 'claude']).optional(),
@@ -131,8 +131,12 @@ const envSchema = z
     // Secret: from env only.
     TOKENHARBOR_API_KEY: optionalText,
     TOKENHARBOR_MODEL: optionalText,
-    // A model per AI feature for the chat completions runners, for example fit_score=vendor/model.
+    // A model per AI feature for the chat completions runners, for example fit_score=vendor/model. The primary only.
     AI_FEATURE_MODELS: featureModelList,
+    // Optional OpenRouter backup: answers a job feature when the primary fails runner-wide, both or neither,
+    // only with AI_RUNNER set. Secret: from env only.
+    AI_BACKUP_OPENROUTER_API_KEY: optionalText,
+    AI_BACKUP_OPENROUTER_MODEL: optionalText,
     CLAUDE_BINARY_PATH: optionalText,
     CLAUDE_MODEL: optionalText,
     CLAUDE_EFFORT: z.preprocess(emptyToUndefined, z.enum(CLAUDE_EFFORTS).default('low')),
@@ -206,6 +210,11 @@ const envSchema = z
         if (e[k] === undefined)
           ctx.addIssue({ code: 'custom', path: [k], message: `required when ${set} is set` });
     };
+    together(['AI_BACKUP_OPENROUTER_API_KEY', 'AI_BACKUP_OPENROUTER_MODEL']);
+    if (e.AI_RUNNER === undefined)
+      for (const k of ['AI_BACKUP_OPENROUTER_API_KEY', 'AI_BACKUP_OPENROUTER_MODEL'] as const)
+        if (e[k] !== undefined)
+          ctx.addIssue({ code: 'custom', path: [k], message: 'only with AI_RUNNER set' });
     together(['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN']);
     together(['NOTIFY_WEBHOOK_URL', 'NOTIFY_TOPIC_ID']);
   });
@@ -253,6 +262,8 @@ export interface Config {
   boardRequestsPerSecond: number;
   /** null means no AI runner is configured and nothing is scored. */
   ai: AiConfig | null;
+  /** The OpenRouter backup of the AI runner; null means none. Its model is used for every feature. */
+  aiBackup: { apiKey: string; model: string } | null;
   /** Most AI calls one run makes, an integer of at least 1; the rest wait for the next run. */
   aiMaxCallsPerRun: number;
   /** Title word overlap (Jaccard, 0 to 1) that sends two Jobs to the AI merge check. */
@@ -367,6 +378,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     prerankTopN: e.PRERANK_TOP_N,
     boardRequestsPerSecond: e.BOARD_REQUESTS_PER_SECOND,
     ai: aiConfig(e),
+    aiBackup:
+      e.AI_BACKUP_OPENROUTER_API_KEY !== undefined && e.AI_BACKUP_OPENROUTER_MODEL !== undefined
+        ? { apiKey: e.AI_BACKUP_OPENROUTER_API_KEY, model: e.AI_BACKUP_OPENROUTER_MODEL }
+        : null,
     aiMaxCallsPerRun: e.AI_MAX_CALLS_PER_RUN,
     aiMergeJaccard: e.AI_MERGE_JACCARD,
     aiMergeMaxCallsPerRun: e.AI_MERGE_MAX_CALLS_PER_RUN,
@@ -412,6 +427,7 @@ export function secretValues(config: Config): string[] {
     config.mcpBearerToken,
     config.seedUserEmail,
     ...(ai && ai.runner !== 'claude' ? [ai.apiKey] : []),
+    ...(config.aiBackup ? [config.aiBackup.apiKey] : []),
     ...(sources.jsearch?.apiKeys ?? []),
     ...(gmail ? [gmail.clientId, gmail.clientSecret, gmail.refreshToken] : []),
     ...(notifications ? [notifications.webhookUrl, notifications.topicId] : []),

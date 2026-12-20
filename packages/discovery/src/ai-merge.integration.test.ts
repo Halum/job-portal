@@ -63,6 +63,8 @@ describe('AI merge against real Postgres and a faked runner', () => {
         value: parse(JSON.stringify({ same: a, reason: 'r' })),
         model,
         costUsd: 0.01,
+        runner: 'openrouter',
+        failed: [],
       });
     },
   };
