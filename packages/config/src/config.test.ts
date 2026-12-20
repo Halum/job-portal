@@ -282,6 +282,84 @@ describe('loadConfig', () => {
         runner: 'openrouter',
         apiKey: 'placeholder-key',
         model: 'vendor/model',
+        featureModels: {},
+      });
+    });
+
+    it('reads the Token Harbor runner with its key and model', () => {
+      const env = {
+        ...valid,
+        AI_RUNNER: 'tokenharbor',
+        TOKENHARBOR_API_KEY: 'placeholder-key',
+        TOKENHARBOR_MODEL: 'vendor/model',
+      };
+      expect(loadConfig(env).ai).toEqual({
+        runner: 'tokenharbor',
+        apiKey: 'placeholder-key',
+        model: 'vendor/model',
+        featureModels: {},
+      });
+    });
+
+    it('never echoes the Token Harbor key in an error', () => {
+      const env = {
+        ...valid,
+        AI_RUNNER: 'tokenharbor',
+        TOKENHARBOR_API_KEY: 'placeholder-secret-key',
+      };
+      expect(() => loadConfig(env)).toThrow('TOKENHARBOR_MODEL');
+      expect(() => loadConfig(env)).not.toThrow('placeholder-secret-key');
+    });
+
+    describe('AI_FEATURE_MODELS', () => {
+      const th = {
+        ...valid,
+        AI_RUNNER: 'tokenharbor',
+        TOKENHARBOR_API_KEY: 'placeholder-key',
+        TOKENHARBOR_MODEL: 'vendor/model',
+      };
+
+      it('reads feature=model pairs for a chat completions runner, spaces trimmed', () => {
+        expect(
+          loadConfig({ ...th, AI_FEATURE_MODELS: 'fit_score=vendor/a, mail_classify = vendor/b' })
+            .ai,
+        ).toMatchObject({ featureModels: { fit_score: 'vendor/a', mail_classify: 'vendor/b' } });
+        const or = {
+          ...valid,
+          AI_RUNNER: 'openrouter',
+          OPENROUTER_API_KEY: 'k',
+          OPENROUTER_MODEL: 'm',
+          AI_FEATURE_MODELS: 'ai_merge=vendor/c',
+        };
+        expect(loadConfig(or).ai).toMatchObject({ featureModels: { ai_merge: 'vendor/c' } });
+      });
+
+      it('unset or empty means no per-feature models', () => {
+        expect(loadConfig(th).ai).toMatchObject({ featureModels: {} });
+        expect(loadConfig({ ...th, AI_FEATURE_MODELS: '' }).ai).toMatchObject({
+          featureModels: {},
+        });
+      });
+
+      it.each(['fit_scor=vendor/a', 'fit_score', 'fit_score=', 'fit_score=a,fit_score=b'])(
+        'rejects %s, naming the entry',
+        (bad) => {
+          expect(() => loadConfig({ ...th, AI_FEATURE_MODELS: bad })).toThrow(
+            /AI_FEATURE_MODELS: .*fit_scor/,
+          );
+        },
+      );
+
+      it('is refused with the claude runner', () => {
+        const env = {
+          ...valid,
+          AI_RUNNER: 'claude',
+          CLAUDE_MODEL: 'sonnet',
+          AI_FEATURE_MODELS: 'fit_score=opus',
+        };
+        expect(() => loadConfig(env)).toThrow(
+          'AI_FEATURE_MODELS: not supported when AI_RUNNER is claude',
+        );
       });
     });
 
@@ -315,6 +393,12 @@ describe('loadConfig', () => {
     it.each([
       [{ AI_RUNNER: 'openrouter', OPENROUTER_MODEL: 'm' }, 'OPENROUTER_API_KEY'],
       [{ AI_RUNNER: 'openrouter', OPENROUTER_API_KEY: 'k' }, 'OPENROUTER_MODEL'],
+      [{ AI_RUNNER: 'tokenharbor', TOKENHARBOR_MODEL: 'm' }, 'TOKENHARBOR_API_KEY'],
+      [{ AI_RUNNER: 'tokenharbor', TOKENHARBOR_API_KEY: 'k' }, 'TOKENHARBOR_MODEL'],
+      [
+        { AI_RUNNER: 'openrouter', OPENROUTER_MODEL: 'm', TOKENHARBOR_API_KEY: 'k' },
+        'OPENROUTER_API_KEY',
+      ],
       [{ AI_RUNNER: 'claude' }, 'CLAUDE_MODEL'],
       [{ AI_RUNNER: 'claude', CLAUDE_MODEL: 'm', CLAUDE_EFFORT: 'huge' }, 'CLAUDE_EFFORT'],
       [{ AI_RUNNER: 'gpt' }, 'AI_RUNNER'],

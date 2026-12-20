@@ -1,6 +1,12 @@
 import { desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '@job-portal/db';
-import { AiError, type AiResult, type AiRunner } from './runner';
+import {
+  AiError,
+  type AiFeature,
+  type AiResult,
+  type AiRunner,
+  type FeatureModels,
+} from './runner';
 import { calls } from './schema';
 
 export interface AiTotals {
@@ -88,26 +94,27 @@ export interface Ai {
    */
   run: <T>(
     userId: string,
-    feature: string,
+    feature: AiFeature,
     prompt: string,
     parse: (text: string) => T,
   ) => Promise<AiOutput<T>>;
 }
 
-export function createAi(log: AiLog, runner: AiRunner): Ai {
+export function createAi(log: AiLog, runner: AiRunner, featureModels: FeatureModels = {}): Ai {
   return {
     async run(userId, feature, prompt, parse) {
       const started = Date.now();
       const base = { runner: runner.name, feature };
+      const model = featureModels[feature];
       let result: AiResult;
       try {
-        result = await runner.complete(prompt);
+        result = await runner.complete(prompt, model);
       } catch (err) {
         const error =
           err instanceof AiError ? err : new AiError('request', 'unexpected runner failure');
         await log.record(userId, {
           ...base,
-          model: runner.model,
+          model: model ?? runner.model,
           inputTokens: null,
           outputTokens: null,
           costUsd: null,

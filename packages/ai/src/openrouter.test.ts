@@ -109,3 +109,82 @@ describe('OpenRouter runner', () => {
     await expect(dead.complete('p')).rejects.toMatchObject({ errorClass: 'network' });
   });
 });
+
+// Token Harbor speaks the same chat completions API, so it is the same runner under its own name and address.
+describe('Token Harbor runner', () => {
+  const calls: { url: string; auth: string | null }[] = [];
+  const fakeFetch = (status: number, body: unknown) =>
+    ((input: string | URL | Request, init?: RequestInit) => {
+      calls.push({
+        url: input instanceof Request ? input.url : input.toString(),
+        auth: new Headers(init?.headers).get('authorization'),
+      });
+      return Promise.resolve(Response.json(body, { status }));
+    }) as typeof fetch;
+  const runner = (status: number, body: unknown) =>
+    createOpenRouterRunner({
+      name: 'tokenharbor',
+      apiKey: 'placeholder-key',
+      model: 'vendor/model-b',
+      fetch: fakeFetch(status, body),
+    });
+
+  it('posts to the Token Harbor address under its own name, and a missing cost stays null', async () => {
+    calls.length = 0;
+    const r = runner(200, {
+      choices: [{ message: { content: 'hi' } }],
+      usage: { prompt_tokens: 4, completion_tokens: 1 },
+    });
+    expect(r.name).toBe('tokenharbor');
+    expect(await r.complete('p')).toEqual({
+      text: 'hi',
+      model: 'vendor/model-b',
+      inputTokens: 4,
+      outputTokens: 1,
+      costUsd: null,
+    });
+    expect(calls).toEqual([
+      { url: 'https://tokenharbor.ai/v1/chat/completions', auth: 'Bearer placeholder-key' },
+    ]);
+  });
+
+  it.each([
+    [401, 'auth'],
+    [402, 'cap'],
+    [429, 'rate_limit'],
+    [503, 'provider'],
+  ])(
+    'HTTP %i is an AiError of class %s that names Token Harbor and holds no key',
+    async (status, cls) => {
+      const err = await runner(status, {})
+        .complete('p')
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AiError);
+      expect((err as AiError).errorClass).toBe(cls);
+      expect((err as AiError).message).toBe(`Token Harbor answered HTTP ${String(status)}`);
+      expect((err as AiError).message).not.toContain('placeholder-key');
+    },
+  );
+
+  it('a model given with the call replaces the configured one', async () => {
+    let sent: unknown;
+    const r = createOpenRouterRunner({
+      name: 'tokenharbor',
+      apiKey: 'placeholder-key',
+      model: 'vendor/model-b',
+      fetch: (_input: string | URL | Request, init?: RequestInit) => {
+        sent = JSON.parse(typeof init?.body === 'string' ? init.body : '');
+        return Promise.resolve(Response.json({ choices: [{ message: { content: 'x' } }] }));
+      },
+    });
+    expect((await r.complete('p', 'vendor/model-c')).model).toBe('vendor/model-c');
+    expect(sent).toMatchObject({ model: 'vendor/model-c' });
+  });
+
+  it('a bad answer names Token Harbor', async () => {
+    await expect(runner(200, { choices: 'x' }).complete('p')).rejects.toMatchObject({
+      errorClass: 'bad_output',
+      message: 'Token Harbor answer has an unexpected shape',
+    });
+  });
+});
