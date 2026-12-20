@@ -184,6 +184,23 @@ describe('buildJobFactsPrompt', () => {
     expect(description.endsWith('hier.')).toBe(true);
   });
 
+  it('tells the model to report only what the posting says', () => {
+    const p = buildJobFactsPrompt(job);
+    for (const s of [
+      'full_time only when the posting says full-time, Vollzeit or names 35 or more hours a week, otherwise unknown',
+      'gig also covers hourly contracts on a task platform, even when the posting calls them a contract',
+      'seniority: the level the posting names in its title or text, unknown when it names none',
+      'Never infer it from years of experience (that is yearsRequired)',
+      'secondaryFamilies: only work the posting lists as a duty of this role, not skills it calls a plus. Most postings have none.',
+      'A language is required only when the posting requires that language itself',
+      'When any one of several languages is enough, mark each optional',
+      'A language the CV or application must be written in is not a requirement',
+      '- robotics: robot software: perception, motion, control and simulation of robots; programming industrial robots in a plant or production line is industrial_controls',
+      'rating or writing training data for AI models is the family of the expertise rated, not ai_ml',
+    ])
+      expect(p).toContain(s);
+  });
+
   it('text that tries to close the posting block stays inside it', () => {
     const p = buildJobFactsPrompt({
       ...job,

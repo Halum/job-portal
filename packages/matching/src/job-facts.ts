@@ -28,7 +28,7 @@ export const ROLE_FAMILY_DEFINITIONS: Record<RoleFamily, string> = {
   data_engineering:
     'data pipelines, warehouses and data platforms; building or training models is ai_ml',
   ai_ml:
-    'machine learning, data science, MLOps and building AI systems; wiring existing AI into business processes is business_automation',
+    'machine learning, data science, MLOps and building AI systems; wiring existing AI into business processes is business_automation; rating or writing training data for AI models is the family of the expertise rated, not ai_ml',
   business_automation:
     'workflow automation, RPA, low-code and wiring existing AI tools into business processes; never machines or plants (that is industrial_controls)',
   solutions_engineering:
@@ -37,7 +37,8 @@ export const ROLE_FAMILY_DEFINITIONS: Record<RoleFamily, string> = {
   industrial_controls:
     'PLC, SPS, SCADA and the automation of machines and plants; office process automation is business_automation',
   embedded: 'firmware and software on devices and microcontrollers; robot software is robotics',
-  robotics: 'robot software: perception, motion, control and simulation of robots',
+  robotics:
+    'robot software: perception, motion, control and simulation of robots; programming industrial robots in a plant or production line is industrial_controls',
   security: 'application, infrastructure and product security engineering',
   other:
     'no software engineering at its core (sales, support, IT administration, project management, research outside software, any other job)',
@@ -111,11 +112,12 @@ export function buildJobFactsPrompt(job: MatchableJob): string {
     `{"primaryFamily": family, "secondaryFamilies": [0 to 2 families, distinct, never the primary], "seniority": ${choices(SENIORITIES)}, "employmentType": ${choices(EMPLOYMENT_TYPES)}, "workMode": ${choices(WORK_MODES)}, "inGermany": ${choices(IN_GERMANY)}, "yearsRequired": integer | null, "languages": [{"language": "ISO 639-1 code such as de", "required": "none" | "optional" | "required", "level": "A1" | "A2" | "B1" | "B2" | "C1" | "C2" | null, "phrase": "the words of the posting that name it" | null}], "reasons": [up to 3 short strings], "redFlags": [up to 3 short strings]}`,
     'Role families (family is one of these names):',
     ...ROLE_FAMILIES.map((f) => `- ${f}: ${ROLE_FAMILY_DEFINITIONS[f]}`),
-    '- primaryFamily: the family of the main work. secondaryFamilies: other families with a real share of the work, most often none.',
-    '- employmentType: gig for task-based or hourly platform work with no employment; talent_pool when there is no real vacancy, only a pool or open application.',
+    '- primaryFamily: the family of the main work. secondaryFamilies: only work the posting lists as a duty of this role, not skills it calls a plus. Most postings have none.',
+    '- seniority: the level the posting names in its title or text, unknown when it names none. Never infer it from years of experience (that is yearsRequired).',
+    '- employmentType: full_time only when the posting says full-time, Vollzeit or names 35 or more hours a week, otherwise unknown. gig for task-based or hourly platform work with no employment. gig also covers hourly contracts on a task platform, even when the posting calls them a contract. talent_pool when there is no real vacancy, only a pool or open application.',
     '- inGermany: yes when the job is in Germany, or remote and open to people living in Germany.',
     '- yearsRequired: the years of experience the posting asks for, null when it names none.',
-    '- languages: every language the posting expects from the applicant. Report what the posting says.',
+    '- languages: every language the posting expects from the applicant. Report what the posting says. A language is required only when the posting requires that language itself. When any one of several languages is enough, mark each optional. A language the CV or application must be written in is not a requirement.',
     '- Use unknown when the posting does not say. reasons and redFlags are short notes for a reader.',
     '',
     '<posting>',
