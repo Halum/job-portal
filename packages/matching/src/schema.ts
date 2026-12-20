@@ -13,7 +13,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { Criteria } from './criteria';
 import { DROP_REASONS, type Drop } from './filters';
-import type { LanguageRequirement } from './scoring';
+import type { LanguageRequirement, ScoreFacts } from './scoring';
 
 /** Each module owns one Postgres schema; no other module queries it. */
 export const matchingSchema = pgSchema('matching');
@@ -104,6 +104,8 @@ export const scores = matchingSchema.table(
     languages: jsonb('languages').$type<LanguageRequirement[]>().notNull(),
     /** Judged in code against the Target's language ability; null when the Target sets none. */
     languageMet: boolean('language_met'),
+    /** The facts the model extracted and the posting language read in code; null on scores made before them. */
+    facts: jsonb('facts').$type<ScoreFacts>(),
     scoredAt: timestamp('scored_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

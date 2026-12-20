@@ -61,6 +61,7 @@ describe('OpenRouter runner', () => {
     expect(seen[0]?.body).toMatchObject({
       model: 'vendor/model-a',
       messages: [{ role: 'user', content: 'say hi' }],
+      temperature: 0,
     });
   });
 

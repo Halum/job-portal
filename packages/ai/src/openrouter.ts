@@ -58,7 +58,12 @@ export function createOpenRouterRunner({
         res = await doFetch(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model: callModel, messages: [{ role: 'user', content: prompt }] }),
+          // Temperature 0: the same posting gets the same answer on a repeated run.
+          body: JSON.stringify({
+            model: callModel,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0,
+          }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {

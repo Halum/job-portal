@@ -4,6 +4,7 @@ import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import type { Ai } from '@job-portal/ai';
 import { createReview, reviewMigrations, type Review, type ReviewTx } from '@job-portal/review';
 import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
+import { assessmentFor } from './testing';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -29,12 +30,7 @@ describe('AI fit rejections become Review items', () => {
 
   const ai: Ai = {
     run(_user, _feature, prompt, parse) {
-      const text = JSON.stringify({
-        score: scoreFor(prompt),
-        reasons: ['r'],
-        redFlags: [],
-        languages: [],
-      });
+      const text = JSON.stringify(assessmentFor(scoreFor(prompt)));
       return Promise.resolve({ value: parse(text), model, costUsd: null });
     },
   };
@@ -72,7 +68,7 @@ describe('AI fit rejections become Review items', () => {
 
   it('a score below the threshold raises one item for the Job and Target with the model; at or above raises none', async () => {
     jobs = [job(1), job(2)];
-    scoreFor = (p) => (p.includes('Alpha role 1') ? 69 : 70);
+    scoreFor = (p) => (p.includes('Alpha role 1') ? 60 : 75);
     model = 'vendor/model-a';
     const id = await target();
     const result = await matching.score(USER);
@@ -89,7 +85,7 @@ describe('AI fit rejections become Review items', () => {
 
   it('a Target threshold of 0 never rejects, and the Global default applies to a Target that sets none', async () => {
     jobs = [job(3)];
-    scoreFor = () => 10;
+    scoreFor = () => 15;
     const zero = await target({ alertThreshold: 0 });
     await matching.score(USER);
     expect((await pending()).filter((i) => i.subject.targetId === zero)).toEqual([]);
@@ -102,7 +98,7 @@ describe('AI fit rejections become Review items', () => {
 
   it('scoring again, or editing criteria, never duplicates an item', async () => {
     jobs = [job(4)];
-    scoreFor = () => 5;
+    scoreFor = () => 15;
     const id = await target();
     await matching.score(USER);
     await matching.score(USER);
@@ -130,7 +126,7 @@ describe('AI fit rejections become Review items', () => {
   describe('applying a decided item', () => {
     const rejected = async (num: number) => {
       jobs = [job(num)];
-      scoreFor = () => 30;
+      scoreFor = () => 25;
       const id = await target();
       await matching.score(USER);
       const item = (await pending()).find((i) => i.subject.targetId === id);
@@ -146,11 +142,11 @@ describe('AI fit rejections become Review items', () => {
       await tx((t) => matching.applyFitRejection(t, USER, a.item.subject, 'disagree'));
       await tx((t) => matching.applyFitRejection(t, USER, b.item.subject, 'confirm'));
       expect((await matching.listScores(USER, J(10)))[0]).toMatchObject({
-        score: 30,
+        score: 25,
         tagged: true,
       });
       expect((await matching.listScores(USER, J(11)))[0]).toMatchObject({
-        score: 30,
+        score: 25,
         tagged: false,
       });
       expect(await matching.listJobIds(USER, { targetId: a.id, tagged: true })).toEqual([J(10)]);

@@ -27,6 +27,8 @@ export default defineConfig({
         'packages/*/src/schema.ts',
         // A fake Gmail server for tests of this and other packages.
         'packages/mail/src/testing.ts',
+        // Fake model answers for the scoring tests of this and other packages.
+        'packages/matching/src/testing.ts',
         // Test-only helpers of the Documents render tests (synthetic fixtures, PDF text extraction).
         'packages/documents/src/render/fixtures.ts',
         'packages/documents/src/render/pdf-text.ts',

@@ -5,6 +5,7 @@ import type { Ai } from '@job-portal/ai';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { createAiMerge, createDiscovery, type Source } from '@job-portal/discovery';
 import { createMatching } from '@job-portal/matching';
+import { assessmentFor } from '@job-portal/matching/testing';
 import { allMigrations } from '@job-portal/migrations';
 import { createReview } from '@job-portal/review';
 import { createLogger } from '@job-portal/shared';
@@ -61,7 +62,7 @@ describe('digest candidates and merged-away Jobs', () => {
           value: parse(
             feature === 'ai_merge'
               ? JSON.stringify({ same: true, reason: 'r' })
-              : JSON.stringify({ score: 90, reasons: ['fits'], redFlags: [], languages: [] }),
+              : JSON.stringify(assessmentFor(85, { reasons: ['fits'] })),
           ),
           model: 'vendor/model',
           costUsd: null,

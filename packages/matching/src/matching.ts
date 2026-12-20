@@ -29,10 +29,12 @@ import { germanPlaces, type PlaceTable } from './places';
 import { parseSearchUrl, queryKey } from './search-url';
 import {
   buildPrompt,
-  judgeLanguage,
-  LANGUAGE_CAP,
+  detectPostingLanguage,
   parseAssessment,
+  postingDescription,
+  scoreAssessment,
   type LanguageRequirement,
+  type ScoreFacts,
 } from './scoring';
 import { candidates, drops, globalDefaults, scores, tagOverrides, targets } from './schema';
 
@@ -145,6 +147,8 @@ export interface JobScore {
   redFlags: string[];
   languages: LanguageRequirement[];
   languageMet: boolean | null;
+  /** The facts the score was computed from; null while unscored and for scores made before them. */
+  facts: ScoreFacts | null;
   tagged: boolean;
 }
 
@@ -560,6 +564,7 @@ export function createMatching(
         redFlags: s?.redFlags ?? [],
         languages: s?.languages ?? [],
         languageMet: s?.languageMet ?? null,
+        facts: s?.facts ?? null,
         tagged: o !== null || (s !== null && s.score >= thresholdOf(globals, read(t.criteria))),
       }));
     },
@@ -715,13 +720,11 @@ export function createMatching(
             // null stays null (unknown) until some call reports a cost; 0 is a real cost.
             if (assessed.costUsd !== null)
               result.costUsd = (result.costUsd ?? 0) + assessed.costUsd;
-            const { score: raw, reasons, redFlags, languages } = assessed.value;
-            const { met, unmet } = judgeLanguage(criteria.languageAbility, languages);
-            const score = met === false ? Math.min(raw, LANGUAGE_CAP) : raw;
-            const flags =
-              met === false
-                ? [...redFlags, `language requirement not met: ${unmet.join(', ')}`]
-                : redFlags;
+            // The model extracts facts; the score is computed from them in code (ADR agent 0034).
+            const a = assessed.value;
+            const postingLanguage = detectPostingLanguage(postingDescription(job.raw) ?? '');
+            const outcome = scoreAssessment(a, criteria, postingLanguage);
+            const { score } = outcome;
             await tx
               .insert(scores)
               .values({
@@ -729,10 +732,20 @@ export function createMatching(
                 targetId: picked.targetId,
                 jobId: picked.jobId,
                 score,
-                reasons,
-                redFlags: flags,
-                languages,
-                languageMet: met,
+                reasons: a.reasons,
+                redFlags: outcome.redFlags,
+                languages: outcome.languages,
+                languageMet: outcome.languageMet,
+                facts: {
+                  roleMatch: a.roleMatch,
+                  seniority: a.seniority,
+                  employmentType: a.employmentType,
+                  workMode: a.workMode,
+                  inGermany: a.inGermany,
+                  yearsRequired: a.yearsRequired,
+                  postingLanguage,
+                  germanImplied: outcome.germanImplied,
+                },
               })
               .onConflictDoNothing();
             result.scored += 1;
