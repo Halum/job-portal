@@ -31,7 +31,7 @@ describe('AI fit rejections become Review items', () => {
   const ai: Ai = {
     run(_user, _feature, prompt, parse) {
       const text = JSON.stringify(assessmentFor(scoreFor(prompt)));
-      return Promise.resolve({ value: parse(text), model, costUsd: null });
+      return Promise.resolve({ value: parse(text), runner: 'openrouter', model, costUsd: null });
     },
   };
   const target = async (criteria: object = {}): Promise<string> => {

@@ -6,10 +6,19 @@ export * from './criteria';
 export * from './filters';
 export * from './matching';
 export {
+  ROLE_FAMILY_DEFINITIONS,
+  buildJobFactsPrompt,
+  jobFactsAnswerSchema,
+  parseJobFacts,
+  type JobFacts,
+  type JobFactsAnswer,
+} from './job-facts';
+export {
   CEFR,
   EMPLOYMENT_TYPES,
   IN_GERMANY,
   LANGUAGE_CAP,
+  ROLE_FAMILIES,
   ROLE_MATCHES,
   SENIORITIES,
   WORK_MODES,
@@ -25,6 +34,7 @@ export {
   type Assessment,
   type LanguageRequirement,
   type PostingLanguage,
+  type RoleFamily,
   type ScoreFacts,
   type ScoreOutcome,
 } from './scoring';

@@ -33,6 +33,8 @@ export const runs = pipelineSchema.table(
     scored: integer('scored').notNull().default(0),
     /** Of those, the pairs at or above the alert threshold. */
     tagged: integer('tagged').notNull().default(0),
+    /** Jobs classified into Job facts in this run (any Job of the user, not only new ones). */
+    classified: integer('classified').notNull().default(0),
     /** Review items raised in this run for scores below the threshold (AI fit rejections). */
     aiRejections: integer('ai_rejections').notNull().default(0),
     /** ai_merge Review items raised in this run. */

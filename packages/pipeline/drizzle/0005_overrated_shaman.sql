@@ -1,0 +1,1 @@
+ALTER TABLE "pipeline"."runs" ADD COLUMN "classified" integer DEFAULT 0 NOT NULL;

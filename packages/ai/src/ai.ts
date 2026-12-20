@@ -83,6 +83,8 @@ export function createAiLog(db: Db): AiLog {
 
 export interface AiOutput<T> {
   value: T;
+  /** The runner that answered. */
+  runner: AiRunner['name'];
   /** The model that answered, as the runner reports it. */
   model: string;
   /** What the call cost where the runner reports it; null when unknown. */
@@ -106,11 +108,11 @@ export interface Ai {
  * Features whose prompts hold public job data only, so an unusable answer may be quoted in the log. Not
  * fit_score (its prompt holds the Target's search keywords) and not mail_classify (the owner's mail).
  */
-const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['ai_merge']);
+const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['job_facts', 'ai_merge']);
 
 /**
  * `logger` gets one ai.call line per call, the same values as the call table plus the Job and Target of the
- * log context; an unusable ai_merge answer adds its first characters, a fit_score or mail_classify answer never.
+ * log context; an unusable job_facts or ai_merge answer adds its first characters, a fit_score or mail_classify answer never.
  */
 export function createAi(
   log: AiLog,
@@ -175,7 +177,7 @@ export function createAi(
         throw new AiError('bad_output', 'the answer did not match the expected shape');
       }
       await record({ ...usage, outcome: 'ok', errorClass: null });
-      return { value, model: result.model, costUsd: result.costUsd };
+      return { value, runner: runner.name, model: result.model, costUsd: result.costUsd };
     },
   };
 }

@@ -32,7 +32,12 @@ describe('new tags against real Postgres', () => {
       const text = JSON.stringify(
         assessmentFor(scores.get(J(n)) ?? 0, { reasons: [`reason ${String(n)}`] }),
       );
-      return Promise.resolve({ value: parse(text), model: 'vendor/model', costUsd: null });
+      return Promise.resolve({
+        value: parse(text),
+        runner: 'openrouter',
+        model: 'vendor/model',
+        costUsd: null,
+      });
     },
   };
 

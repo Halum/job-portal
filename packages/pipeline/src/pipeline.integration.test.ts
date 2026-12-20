@@ -105,6 +105,70 @@ describe('pipeline against real Postgres', () => {
     });
   });
 
+  it('classifies Jobs into Job facts after the merge check, records the count and opens the AI failure type of a failed call', async () => {
+    poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+    const order: string[] = [];
+    let failing: string[] = [];
+    const classifying = createPipeline(
+      handle.db,
+      { poll: (u, s) => poll(u, s) },
+      {
+        aiMerge: {
+          run: () => {
+            order.push('ai_merge');
+            return Promise.resolve({ asked: 1, calls: 1, items: 0, costUsd: 0.01, errors: [] });
+          },
+        },
+        jobFacts: {
+          classify: () => {
+            order.push('job_facts');
+            return Promise.resolve({
+              classified: 2,
+              calls: 3,
+              costUsd: 0.03,
+              errors: ['job facts failed (rate_limit) for a Job'],
+            });
+          },
+        },
+        notifications: {
+          afterRun: (_u, seen) => {
+            failing = seen.failing;
+            return Promise.resolve({ digestSent: false, alertsSent: 0, unsent: 0 });
+          },
+        },
+        aiRunnerName: 'openrouter',
+      },
+    );
+    const run = await classifying.execute(USER, 'src-f1');
+    expect(order).toEqual(['ai_merge', 'job_facts']);
+    expect(run).toMatchObject({
+      status: 'completed_with_errors',
+      classified: 2,
+      aiCalls: 4,
+      errors: ['job facts failed (rate_limit) for a Job'],
+    });
+    expect(run?.aiCostUsd).toBeCloseTo(0.04);
+    expect(failing).toEqual(['ai:openrouter:rate_limit']);
+    expect(
+      (await classifying.listRuns(USER, 50)).find((r) => r.sourceId === 'src-f1'),
+    ).toMatchObject({
+      classified: 2,
+    });
+  });
+
+  it('a classification crash is an error line, not a failed run', async () => {
+    poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+    const run = await createPipeline(
+      handle.db,
+      { poll: (u, s) => poll(u, s) },
+      { jobFacts: { classify: () => Promise.reject(new Error('db down')) } },
+    ).execute(USER, 'src-f2');
+    expect(run).toMatchObject({
+      status: 'completed_with_errors',
+      errors: ['job facts failed: db down'],
+    });
+  });
+
   it('runs the AI merge check after the poll and adds its calls and cost to the run', async () => {
     poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
     const merged = createPipeline(

@@ -61,6 +61,7 @@ describe('AI merge against real Postgres and a faked runner', () => {
       if (a instanceof Error) return Promise.reject(a);
       return Promise.resolve({
         value: parse(JSON.stringify({ same: a, reason: 'r' })),
+        runner: 'openrouter',
         model,
         costUsd: 0.01,
       });

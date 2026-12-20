@@ -16,6 +16,7 @@ import {
   DROP_REASONS,
   EMPLOYMENT_TYPES,
   IN_GERMANY,
+  ROLE_FAMILIES,
   ROLE_MATCHES,
   SENIORITIES,
   WORK_MODES,
@@ -172,6 +173,42 @@ const dropSchema = z.object({
     ),
 });
 
+const jobFactsSchema = z
+  .object({
+    facts: z.object({
+      primaryFamily: z.enum(ROLE_FAMILIES),
+      secondaryFamilies: z.array(z.enum(ROLE_FAMILIES)),
+      seniority: z.enum(SENIORITIES),
+      employmentType: z.enum(EMPLOYMENT_TYPES),
+      workMode: z.enum(WORK_MODES),
+      inGermany: z.enum(IN_GERMANY),
+      yearsRequired: z.number().nullable(),
+      languages: z.array(
+        z.object({
+          language: z.string(),
+          required: z.enum(['none', 'optional', 'required']),
+          level: z.string().nullable(),
+          phrase: z.string().nullable(),
+        }),
+      ),
+      reasons: z.array(z.string()),
+      redFlags: z.array(z.string()),
+      postingLanguage: z.enum(['de', 'en', 'unknown']).describe('Read in code from common words'),
+      germanImplied: z
+        .boolean()
+        .describe(
+          'The posting is in German and names no German requirement, so German at B2 is implied',
+        ),
+    }),
+    runner: z.string(),
+    model: z.string(),
+    classifiedAt: isoDate,
+  })
+  .nullable()
+  .describe(
+    'The Job facts the AI classified once for this Job (role families, seniority, employment type, work mode, inGermany, years, languages), with the runner and model that answered; null while the Job waits for classification',
+  );
+
 const runSchema = z.object({
   id: z.string(),
   sourceId: z.string(),
@@ -181,6 +218,7 @@ const runSchema = z.object({
   prerankPassed: z.number().describe('Job and Target pairs that passed the filters and prerank'),
   scored: z.number().describe('Job and Target pairs that got an AI fit score in this run'),
   tagged: z.number().describe('Of those, the pairs at or above the alert threshold'),
+  classified: z.number().describe('Jobs classified into Job facts in this run'),
   aiRejections: z
     .number()
     .describe('Review items raised in this run for scores below the threshold'),
@@ -189,7 +227,7 @@ const runSchema = z.object({
     .describe(
       'ai_merge Review items raised in this run for pairs of Jobs the AI judged to be one job',
     ),
-  aiCalls: z.number().describe('AI calls of this run: fit scores and merge checks'),
+  aiCalls: z.number().describe('AI calls of this run: Job facts, fit scores and merge checks'),
   aiCostUsd: z
     .number()
     .nullable()
@@ -450,13 +488,14 @@ export function registerTools(
     'get_job',
     {
       description:
-        'Get one Job with all its postings (each as the source gave it), its tracking, its Timeline (oldest first), its notes, for each Target it is a candidate for its AI fit score, reasons, red flags, language judgement, tag and unknown-location flag, for each Target it did not become a candidate of the drop reason (drops), and a packets summary (Application packet count, newest version, version marked sent).',
+        'Get one Job with all its postings (each as the source gave it), its Job facts with the runner and model that classified it, its tracking, its Timeline (oldest first), its notes, for each Target it is a candidate for its AI fit score, reasons, red flags, language judgement, tag and unknown-location flag, for each Target it did not become a candidate of the drop reason (drops), and a packets summary (Application packet count, newest version, version marked sent).',
       inputSchema: { jobId: z.uuid() },
       outputSchema: {
         job: jobSchema.extend({
           postings: z.array(postingSchema.extend({ raw: z.unknown() })),
           timeline: z.array(timelineSchema),
           notes: z.array(noteSchema),
+          facts: jobFactsSchema,
           scores: z.array(scoreSchema),
           drops: z
             .array(
@@ -480,9 +519,10 @@ export function registerTools(
     async ({ jobId }) => {
       const job = await discovery.getJob(user.id, jobId);
       if (!job) return { isError: true, content: [{ type: 'text', text: `No Job ${jobId}` }] };
-      const [states, { events, notes }, scores, drops, packets] = await Promise.all([
+      const [states, { events, notes }, facts, scores, drops, packets] = await Promise.all([
         tracker.getStates(user.id, [jobId]),
         tracker.getTimeline(user.id, jobId),
+        matching.getJobFacts(user.id, jobId),
         matching.listScores(user.id, jobId),
         matching.listDrops(user.id, { jobId }),
         documents.packetsOverview(user.id, jobId),
@@ -498,6 +538,7 @@ export function registerTools(
           },
           timeline: events.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
           notes: notes.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() })),
+          facts: facts && { ...facts, classifiedAt: facts.classifiedAt.toISOString() },
           scores,
           drops: drops.map((d) => ({
             targetId: d.targetId,
