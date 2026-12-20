@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
+import type { Ai } from '@job-portal/ai';
 import {
   createMatching,
   matchingMigrations,
@@ -8,6 +9,27 @@ import {
   type MatchableJob,
   type Matching,
 } from './index';
+import { factsFor } from './testing';
+
+/** A fake model that reads the Role family from the title; anything else is a backend Job. */
+const familyOf = (prompt: string) => {
+  const title = /"title":"([^"]*)"/.exec(prompt)?.[1] ?? '';
+  if (title === 'Beta') return factsFor({ primaryFamily: 'other' });
+  if (title.includes('Elektriker')) return factsFor({ primaryFamily: 'industrial_controls' });
+  if (title.includes('Schreiner')) return factsFor({ primaryFamily: 'robotics' });
+  if (title.includes('Maler')) return factsFor({ primaryFamily: 'frontend' });
+  return factsFor();
+};
+const ai: Ai = {
+  run: (_user, _feature, prompt, parse) =>
+    Promise.resolve({
+      value: parse(JSON.stringify(familyOf(prompt))),
+      model: 'vendor/model',
+      costUsd: null,
+      runner: 'openrouter',
+      failed: [],
+    }),
+};
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -39,7 +61,7 @@ describe('matching against real Postgres', () => {
       loadJobs: (_user, ids) =>
         Promise.resolve(jobs.filter((j) => ids === undefined || ids.includes(j.id))),
       hasApplication: (_user, ids) => Promise.resolve(new Set(ids.filter((i) => blocked.has(i)))),
-      defaultPrerankTopN: 2,
+      ai,
     });
   });
 
@@ -110,7 +132,7 @@ describe('matching against real Postgres', () => {
       });
       await matching.upsertTarget(USER, {
         name: 'cooks',
-        criteria: { keywords: ['alpha'], locations: ['Köln'], radiusKm: 20, prerankTopN: 3 },
+        criteria: { keywords: ['alpha'], locations: ['Köln'], radiusKm: 20 },
       });
       await matching.upsertTarget(USER, {
         name: 'anything nearby',
@@ -131,43 +153,54 @@ describe('matching against real Postgres', () => {
       return t.id;
     };
 
-    it('applies hard filters and the prerank per Target, and records unknown places', async () => {
+    it('applies the hard filters, then the facts once classified, per Target, and records unknown places', async () => {
       jobs = [
         job(J(1)),
         job(J(2), { title: 'Alpha Spam' }), // global exclusion word
         job(J(3), { company: 'Blockiert GmbH' }), // global blocked company
         job(J(4), { location: 'Berlin' }), // outside the radius
         job(J(5), { location: 'Musterstadt' }), // unknown place: passes, flagged
-        job(J(6), { title: 'Beta' }), // no keyword hit
-        job(J(7), { title: 'Webentwickler remote', location: 'Berlin' }), // remote skips the radius
+        job(J(6), { title: 'Beta' }), // no software engineering core: role_family
+        job(J(7), { title: 'Webentwickler (Remote)', location: 'Berlin' }), // remote skips the radius
       ];
-      const result = await matching.run(
-        USER,
-        jobs.map((j) => j.id),
-      );
+      // Nothing is classified yet: no candidates, whatever the keywords.
+      expect(
+        await matching.run(
+          USER,
+          jobs.map((j) => j.id),
+        ),
+      ).toEqual({ candidates: 0, scored: 0, tagged: 0 });
+      const result = await matching.classify(USER);
 
       const cooks = (await matching.listJobIds(USER, { targetId: await target('cooks') })).sort();
-      // Only titles/payload with "alpha" pass: J1 and J5 (J7 and J6 have no keyword).
-      expect(cooks).toEqual([J(1), J(5)]);
+      // Keywords no longer decide: J5 (unknown place) and J7 (remote) pass beside J1.
+      expect(cooks).toEqual([J(1), J(5), J(7)]);
       const nearby = (
         await matching.listJobIds(USER, { targetId: await target('anything nearby') })
       ).sort();
-      // No keywords: everything that passes the filters ties, and the Target's own top N is the default 2.
-      expect(nearby).toHaveLength(2);
-      expect(result.prerankPassed).toBe(cooks.length + nearby.length);
+      expect(nearby).toEqual([J(1), J(5), J(7)]);
+      expect(result).toMatchObject({ candidates: 6, scored: 6, tagged: 6 });
+      expect((await matching.listScores(USER, J(5))).map((s) => s.unknownLocation)).toEqual([
+        true,
+        true,
+      ]);
       expect(await matching.listJobIds(USER, { targetId: await target('paused') })).toEqual([]);
     });
 
-    it('a second run over the same Jobs adds nothing new but counts the same passes', async () => {
+    it('a second run over the same Jobs adds nothing new and counts nothing: they are candidates already', async () => {
       const before = await matching.listJobIds(USER, { targetId: await target('cooks') });
-      const result = await matching.run(USER, [J(1), J(5)]);
-      expect(result.prerankPassed).toBeGreaterThan(0);
+      expect(await matching.run(USER, [J(1), J(5)])).toEqual({
+        candidates: 0,
+        scored: 0,
+        tagged: 0,
+      });
       expect(await matching.listJobIds(USER, { targetId: await target('cooks') })).toEqual(before);
     });
 
     it('skips Jobs with an application status', async () => {
       jobs = [job(J(20)), job(J(21))];
       blocked = new Set([J(20)]);
+      await matching.classify(USER);
       await matching.run(USER, [J(20), J(21)]);
       const ids = await matching.listJobIds(USER, { targetId: await target('cooks') });
       expect(ids).toContain(J(21));
@@ -176,9 +209,10 @@ describe('matching against real Postgres', () => {
     });
 
     it('does nothing for no Jobs and for Jobs the loader leaves out (Dismissed, Expired)', async () => {
-      expect(await matching.run(USER, [])).toEqual({ prerankPassed: 0 });
+      const none = { candidates: 0, scored: 0, tagged: 0 };
+      expect(await matching.run(USER, [])).toEqual(none);
       jobs = [];
-      expect(await matching.run(USER, [J(30)])).toEqual({ prerankPassed: 0 });
+      expect(await matching.run(USER, [J(30)])).toEqual(none);
       expect(await matching.listJobIds(USER, { targetId: await target('cooks') })).not.toContain(
         J(30),
       );
@@ -335,6 +369,7 @@ describe('matching against real Postgres', () => {
 
     it('rematches Targets that inherit: a new default exclusion word drops the Job', async () => {
       jobs = [job(J(80), { title: 'Alpha Spam' }), job(J(81), { title: 'Alpha Plain' })];
+      await matching.classify(GD);
       const made = await matching.upsertTarget(GD, {
         name: 'inherits',
         criteria: { keywords: ['alpha'] },
@@ -366,13 +401,17 @@ describe('matching against real Postgres', () => {
 
     it('a Job stored before the Target existed shows up, an edit replaces, pause removes, unpause restores', async () => {
       jobs = [job(J(90), { title: 'Elektriker' }), job(J(91), { title: 'Schreiner' })];
+      await matching.classify(REMATCH);
       const made = await matching.upsertTarget(REMATCH, {
         name: 'late',
-        criteria: { keywords: ['elektriker'] },
+        criteria: { roleFamilies: ['industrial_controls'] },
       });
       expect(await ids(made.id)).toEqual([J(90)]);
 
-      await matching.upsertTarget(REMATCH, { name: 'late', criteria: { keywords: ['schreiner'] } });
+      await matching.upsertTarget(REMATCH, {
+        name: 'late',
+        criteria: { roleFamilies: ['robotics'] },
+      });
       expect(await ids(made.id)).toEqual([J(91)]);
 
       await matching.upsertTarget(REMATCH, { name: 'late', paused: true });
@@ -385,20 +424,23 @@ describe('matching against real Postgres', () => {
     it('leaves the candidates of other Targets alone and skips Jobs with an application status', async () => {
       jobs = [job(J(92), { title: 'Maler' }), job(J(93), { title: 'Maler Meister' })];
       blocked = new Set([J(93)]);
+      await matching.classify(REMATCH);
       const a = await matching.upsertTarget(REMATCH, {
         name: 'a',
-        criteria: { keywords: ['maler'] },
+        criteria: { roleFamilies: ['frontend'] },
       });
       const b = await matching.upsertTarget(REMATCH, {
         name: 'b',
-        criteria: { keywords: ['meister'] },
+        criteria: { roleFamilies: ['security'] },
       });
       expect(await ids(a.id)).toEqual([J(92)]);
       expect(await ids(b.id)).toEqual([]);
       blocked = new Set();
-      await matching.upsertTarget(REMATCH, { name: 'b', criteria: { keywords: ['maler'] } });
+      await matching.classify(REMATCH);
+      expect((await ids(a.id)).sort()).toEqual([J(92), J(93)]);
+      await matching.upsertTarget(REMATCH, { name: 'b', criteria: { roleFamilies: ['frontend'] } });
       expect((await ids(b.id)).sort()).toEqual([J(92), J(93)]);
-      expect(await ids(a.id)).toEqual([J(92)]);
+      expect((await ids(a.id)).sort()).toEqual([J(92), J(93)]);
     });
   });
 });

@@ -47,24 +47,26 @@ describe('pipeline log lines', () => {
       { poll: () => Promise.resolve({ fetched: 4, newPostings: 2, jobIds: ['j1'], errors: [] }) },
       {
         log: logger,
-        matching: { run: () => Promise.resolve({ prerankPassed: 1 }) },
+        matching: { run: () => Promise.resolve({ candidates: 1, scored: 0, tagged: 0 }) },
         aiMerge: {
           run: () => Promise.resolve({ asked: 0, calls: 0, items: 0, costUsd: null, errors: [] }),
         },
-        scoring: {
-          score: async () => {
+        jobFacts: {
+          classify: async () => {
             // A line written deep inside a step, as the AI client does, gets the run's fields for free.
             await withLogContext({ jobId: 'j1', targetId: 't1' }, () => {
               logger.info({ event: 'ai.call' }, 'AI call');
               return Promise.resolve();
             });
             return {
+              classified: 1,
+              candidates: 1,
               scored: 1,
               tagged: 1,
               rejections: 0,
               calls: 1,
               costUsd: 0.01,
-              errors: ['fit score failed (timeout) for a Job and Target'],
+              errors: ['job facts failed (timeout) for a Job'],
             };
           },
         },
@@ -87,9 +89,9 @@ describe('pipeline log lines', () => {
       'step.end:matching',
       'step.start:ai_merge',
       'step.end:ai_merge',
-      'step.start:scoring',
-      'ai.call:scoring',
-      'step.end:scoring',
+      'step.start:job_facts',
+      'ai.call:job_facts',
+      'step.end:job_facts',
       'step.start:notifications',
       'step.end:notifications',
       'run.end',
@@ -108,9 +110,19 @@ describe('pipeline log lines', () => {
       errorCount: 0,
       durationMs: expect.any(Number) as number,
     });
-    expect(out.find((l) => l['event'] === 'step.end' && l['step'] === 'scoring')).toMatchObject({
+    expect(out.find((l) => l['event'] === 'step.end' && l['step'] === 'matching')).toMatchObject({
       ok: true,
+      candidates: 1,
+      scored: 0,
+      tagged: 0,
+    });
+    expect(out.find((l) => l['event'] === 'step.end' && l['step'] === 'job_facts')).toMatchObject({
+      ok: true,
+      classified: 1,
+      candidates: 1,
       scored: 1,
+      tagged: 1,
+      rejections: 0,
       calls: 1,
       costUsd: 0.01,
       errorCount: 1,
@@ -120,10 +132,12 @@ describe('pipeline log lines', () => {
       event: 'run.end',
       status: 'completed_with_errors',
       fetched: 4,
+      prerankPassed: 2,
       scored: 1,
+      classified: 1,
       aiCostUsd: 0.01,
       errorCount: 1,
-      errors: ['fit score failed (timeout) for a Job and Target'],
+      errors: ['job facts failed (timeout) for a Job'],
       durationMs: expect.any(Number) as number,
     });
   });

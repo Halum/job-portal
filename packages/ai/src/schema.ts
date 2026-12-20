@@ -23,7 +23,7 @@ export const calls = aiSchema.table(
     runner: text('runner').notNull(),
     /** The model that answered; null when the call failed before an answer. */
     model: text('model'),
-    /** What the call was for, for example fit_score. */
+    /** What the call was for, for example job_facts. */
     feature: text('feature').notNull(),
     inputTokens: integer('input_tokens'),
     outputTokens: integer('output_tokens'),

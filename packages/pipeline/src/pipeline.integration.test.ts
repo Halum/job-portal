@@ -7,7 +7,12 @@ import {
   type PollResult,
   type Source,
 } from '@job-portal/discovery';
+import { emptyClassifyResult, type ClassifyResult } from '@job-portal/matching';
 import { createPipeline, pipelineMigrations } from './index';
+
+/** A classification step result with the given counts. */
+const classified = (over: Partial<ClassifyResult>): Promise<ClassifyResult> =>
+  Promise.resolve({ ...emptyClassifyResult(), ...over });
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER_USER = '00000000-0000-4000-8000-000000000002';
@@ -47,7 +52,7 @@ describe('pipeline against real Postgres', () => {
     expect(await pipeline().listRuns(USER, 10)).toContainEqual(run);
   });
 
-  it('runs Matching over the Jobs the poll created and records the prerank count', async () => {
+  it('runs Matching over the Jobs the poll created and records its candidates as prerankPassed', async () => {
     poll = () => Promise.resolve({ fetched: 3, newPostings: 2, jobIds: ['j1', 'j2'], errors: [] });
     const seen: string[][] = [];
     const matched = createPipeline(
@@ -57,34 +62,42 @@ describe('pipeline against real Postgres', () => {
         matching: {
           run: (_user, ids) => {
             seen.push(ids);
-            return Promise.resolve({ prerankPassed: 4 });
+            return Promise.resolve({ candidates: 4, scored: 3, tagged: 1 });
           },
         },
       },
     );
     const run = await matched.execute(USER, 'src-m1');
     expect(seen).toEqual([['j1', 'j2']]);
-    expect(run).toMatchObject({ status: 'completed', fetched: 3, prerankPassed: 4 });
+    expect(run).toMatchObject({
+      status: 'completed',
+      fetched: 3,
+      prerankPassed: 4,
+      scored: 3,
+      tagged: 1,
+    });
     expect((await matched.listRuns(USER, 50)).find((r) => r.sourceId === 'src-m1')).toMatchObject({
       prerankPassed: 4,
     });
   });
 
-  it('scores after matching, even when the poll found nothing new, and records the counts', async () => {
+  it('sums the candidates and scores of the matching and job_facts steps, even when the poll found nothing new', async () => {
     poll = () => Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
     const scored = createPipeline(
       handle.db,
       { poll: (u, s) => poll(u, s) },
       {
-        scoring: {
-          score: () =>
-            Promise.resolve({
+        matching: { run: () => Promise.resolve({ candidates: 2, scored: 2, tagged: 1 }) },
+        jobFacts: {
+          classify: () =>
+            classified({
+              classified: 3,
+              candidates: 3,
               scored: 3,
               tagged: 2,
               rejections: 1,
               calls: 4,
               costUsd: 0.07,
-              errors: [],
             }),
         },
       },
@@ -92,14 +105,16 @@ describe('pipeline against real Postgres', () => {
     const run = await scored.execute(USER, 'src-s1');
     expect(run).toMatchObject({
       status: 'completed',
-      scored: 3,
-      tagged: 2,
+      prerankPassed: 5,
+      scored: 5,
+      tagged: 3,
+      classified: 3,
       aiRejections: 1,
       aiCalls: 4,
       aiCostUsd: 0.07,
     });
     expect((await scored.listRuns(USER, 50)).find((r) => r.sourceId === 'src-s1')).toMatchObject({
-      scored: 3,
+      prerankPassed: 5,
       aiRejections: 1,
       aiCalls: 4,
     });
@@ -122,7 +137,7 @@ describe('pipeline against real Postgres', () => {
         jobFacts: {
           classify: () => {
             order.push('job_facts');
-            return Promise.resolve({
+            return classified({
               classified: 2,
               calls: 3,
               costUsd: 0.03,
@@ -178,17 +193,7 @@ describe('pipeline against real Postgres', () => {
         aiMerge: {
           run: () => Promise.resolve({ asked: 2, calls: 2, items: 1, costUsd: 0.02, errors: [] }),
         },
-        scoring: {
-          score: () =>
-            Promise.resolve({
-              scored: 1,
-              tagged: 1,
-              rejections: 0,
-              calls: 1,
-              costUsd: 0.05,
-              errors: [],
-            }),
-        },
+        jobFacts: { classify: () => classified({ classified: 1, calls: 1, costUsd: 0.05 }) },
       },
     );
     const run = await merged.execute(USER, 'src-m1');
@@ -239,15 +244,15 @@ describe('pipeline against real Postgres', () => {
       handle.db,
       { poll: (u, s) => poll(u, s) },
       {
-        scoring: {
-          score: () =>
-            Promise.resolve({
+        jobFacts: {
+          classify: () =>
+            classified({
+              classified: 1,
+              candidates: 1,
               scored: 1,
-              tagged: 0,
-              rejections: 0,
               calls: 2,
               costUsd: 0,
-              errors: ['fit score failed (rate_limit) for a Job and Target'],
+              errors: ['job facts failed (rate_limit) for a Job'],
             }),
         },
       },
@@ -259,7 +264,7 @@ describe('pipeline against real Postgres', () => {
       scored: 1,
       aiCalls: 2,
     });
-    expect(run?.errors).toEqual(['fit score failed (rate_limit) for a Job and Target']);
+    expect(run?.errors).toEqual(['job facts failed (rate_limit) for a Job']);
   });
 
   it('a run whose AI calls reported no cost has an unknown cost, not 0', async () => {
@@ -268,34 +273,14 @@ describe('pipeline against real Postgres', () => {
       handle.db,
       { poll: (u, s) => poll(u, s) },
       {
-        scoring: {
-          score: () =>
-            Promise.resolve({
-              scored: 1,
-              tagged: 0,
-              rejections: 0,
-              calls: 1,
-              costUsd: null,
-              errors: [],
-            }),
+        jobFacts: {
+          classify: () => classified({ classified: 1, candidates: 1, scored: 1, calls: 1 }),
         },
       },
     );
     expect(await scored.execute(USER, 'src-s4')).toMatchObject({ scored: 1, aiCostUsd: null });
     const none = createPipeline(handle.db, { poll: (u, s) => poll(u, s) });
     expect(await none.execute(USER, 'src-s5')).toMatchObject({ scored: 0, aiCostUsd: null });
-  });
-
-  it('a scoring crash is an error line, not a failed run', async () => {
-    poll = () => Promise.resolve({ fetched: 2, newPostings: 1, jobIds: [], errors: [] });
-    const scored = createPipeline(
-      handle.db,
-      { poll: (u, s) => poll(u, s) },
-      { scoring: { score: () => Promise.reject(new Error('db down')) } },
-    );
-    const run = await scored.execute(USER, 'src-s3');
-    expect(run).toMatchObject({ status: 'completed_with_errors', fetched: 2, scored: 0 });
-    expect(run?.errors).toEqual(['scoring failed: db down']);
   });
 
   it('a Matching failure is an error line: the run keeps its fetch counts and ends with errors', async () => {
@@ -472,7 +457,7 @@ describe('pipeline against real Postgres', () => {
     }
     const withNotifications = (
       sink: Report[],
-      scoring?: { calls: number; errors: string[] },
+      facts?: { calls: number; errors: string[] },
       afterRun: () => Promise<void> = () => Promise.resolve(),
       merge?: { calls: number; errors: string[] },
     ): ReturnType<typeof createPipeline> =>
@@ -502,18 +487,10 @@ describe('pipeline against real Postgres', () => {
                 },
               }
             : {}),
-          ...(scoring
+          ...(facts
             ? {
-                scoring: {
-                  score: () =>
-                    Promise.resolve({
-                      scored: 0,
-                      tagged: 0,
-                      rejections: 0,
-                      calls: scoring.calls,
-                      costUsd: null,
-                      errors: scoring.errors,
-                    }),
+                jobFacts: {
+                  classify: () => classified({ calls: facts.calls, errors: facts.errors }),
                 },
               }
             : {}),
@@ -541,9 +518,9 @@ describe('pipeline against real Postgres', () => {
       await withNotifications(reports, {
         calls: 2,
         errors: [
-          'fit score failed (rate_limit) for a Job and Target',
-          'fit score failed (rate_limit) for a Job and Target',
-          'fit score failed (bad_output) for a Job and Target',
+          'job facts failed (rate_limit) for a Job',
+          'job facts failed (rate_limit) for a Job',
+          'job facts failed (bad_output) for a Job',
         ],
       }).execute(USER, 'src-n2');
       expect(reports[0]?.failing.sort()).toEqual([
@@ -565,7 +542,7 @@ describe('pipeline against real Postgres', () => {
       await withNotifications(reports, {
         calls: 2,
         errors: [
-          'fit score failed (rate_limit) on tokenharbor for a Job and Target',
+          'job facts failed (rate_limit) on tokenharbor for a Job',
           'job facts failed (auth) on tokenharbor for a Job',
           'job facts failed (timeout) on openrouter for a Job',
         ],

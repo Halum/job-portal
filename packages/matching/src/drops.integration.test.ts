@@ -1,7 +1,25 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
+import type { Ai } from '@job-portal/ai';
 import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
+import { factsFor } from './testing';
+
+/** A fake model: a Job titled Beta has no software engineering core, every other one is backend. */
+const ai: Ai = {
+  run: (_user, _feature, prompt, parse) =>
+    Promise.resolve({
+      value: parse(
+        JSON.stringify(
+          factsFor(prompt.includes('"title":"Beta"') ? { primaryFamily: 'other' } : {}),
+        ),
+      ),
+      model: 'vendor/model',
+      costUsd: null,
+      runner: 'openrouter',
+      failed: [],
+    }),
+};
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -35,16 +53,15 @@ describe('drop reasons against real Postgres', () => {
       loadJobs: (_user, ids) =>
         Promise.resolve(jobs.filter((j) => ids === undefined || ids.includes(j.id))),
       hasApplication: (_user, ids) => Promise.resolve(new Set(ids.filter((i) => applied.has(i)))),
+      ai,
     });
     targetId = (
       await matching.upsertTarget(USER, {
         name: 'drops',
         criteria: {
-          keywords: ['alpha'],
           exclusionWords: ['spam'],
           locations: ['Köln'],
           radiusKm: 20,
-          prerankTopN: 1,
         },
       })
     ).id;
@@ -55,9 +72,9 @@ describe('drop reasons against real Postgres', () => {
     await container.stop();
   });
 
-  it('a run records the first reason for each Job that did not become a candidate', async () => {
+  it('a run records the first reason for each Job that did not become a candidate, awaiting_facts until classified', async () => {
     jobs = [
-      job(1, { recency: new Date('2026-03-01') }),
+      job(1),
       job(2, { title: 'Alpha Spam' }),
       job(3, { title: 'Beta' }),
       job(4),
@@ -69,11 +86,20 @@ describe('drop reasons against real Postgres', () => {
       USER,
       jobs.map((j) => j.id),
     );
-    expect(await matching.listJobIds(USER, { targetId })).toEqual([J(1)]);
+    expect(await matching.listJobIds(USER, { targetId })).toEqual([]);
+    expect(await reasons({ targetId })).toEqual({
+      [J(1)]: 'awaiting_facts',
+      [J(2)]: 'exclusion_word',
+      [J(3)]: 'awaiting_facts',
+      [J(4)]: 'awaiting_facts',
+      [J(5)]: 'already_applied',
+      [J(6)]: 'too_far',
+    });
+    await matching.classify(USER);
+    expect((await matching.listJobIds(USER, { targetId })).sort()).toEqual([J(1), J(4)]);
     expect(await reasons({ targetId })).toEqual({
       [J(2)]: 'exclusion_word',
-      [J(3)]: 'no_keyword_match',
-      [J(4)]: 'below_top_n',
+      [J(3)]: 'role_family',
       [J(5)]: 'already_applied',
       [J(6)]: 'too_far',
     });
@@ -88,26 +114,24 @@ describe('drop reasons against real Postgres', () => {
     expect(await matching.listDrops(OTHER, { targetId })).toEqual([]);
   });
 
-  it('a later run never records a drop for a Job that is already a candidate, and clears one that passes', async () => {
-    jobs = [...jobs, job(7, { recency: new Date('2026-06-01') })];
-    // J7 is newer, so this batch's top 1 is J7 and J1 is cut, but J1 stays a candidate without a drop row.
-    await matching.run(USER, [J(1), J(7)]);
-    expect((await matching.listJobIds(USER, { targetId })).sort()).toEqual([J(1), J(7)]);
+  it('a later run never records a drop for a Job that is already a candidate, and classification clears awaiting_facts', async () => {
+    // J1 is a candidate; a run that would now drop it leaves it and writes no drop row until a rematch.
+    jobs = jobs.map((j) => (j.id === J(1) ? { ...j, title: 'Alpha Spam' } : j));
+    await matching.run(USER, [J(1)]);
+    expect(await matching.listJobIds(USER, { targetId })).toContain(J(1));
     expect(await reasons({ jobId: J(1) })).toEqual({});
-    // J3 is dropped for no keyword; with a new title it passes and loses its drop row.
-    jobs = jobs.map((j) =>
-      j.id === J(3) ? { ...j, title: 'Alpha neu', recency: new Date('2026-09-01') } : j,
-    );
-    await matching.run(USER, [J(3)]);
-    expect(await reasons({ jobId: J(3) })).toEqual({});
+    jobs = [...jobs, job(7)];
+    await matching.run(USER, [J(7)]);
+    expect(await reasons({ jobId: J(7) })).toEqual({ [J(7)]: 'awaiting_facts' });
+    await matching.classify(USER);
+    expect(await reasons({ jobId: J(7) })).toEqual({});
+    expect(await matching.listJobIds(USER, { targetId })).toContain(J(7));
   });
 
   it('the upsertTarget rematch replaces the drop rows of the Target', async () => {
-    await matching.upsertTarget(USER, {
-      name: 'drops',
-      criteria: { prerankTopN: 10, exclusionWords: null },
-    });
+    await matching.upsertTarget(USER, { name: 'drops', criteria: { exclusionWords: null } });
     expect(await reasons({ targetId })).toEqual({
+      [J(3)]: 'role_family',
       [J(5)]: 'already_applied',
       [J(6)]: 'too_far',
     });
@@ -129,6 +153,7 @@ describe('drop reasons against real Postgres', () => {
         criteria: { keywords: ['alpha'] },
       })
     ).id;
+    await matching.classify(user);
     expect(await reasons({ targetId: a }, user)).toEqual({});
     expect(await reasons({ targetId: b }, user)).toEqual({});
     await matching.updateGlobalDefaults(user, { exclusionWords: ['zeitarbeit'] });

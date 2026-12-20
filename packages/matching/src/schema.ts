@@ -14,7 +14,6 @@ import {
 import type { Criteria } from './criteria';
 import { DROP_REASONS, type Drop } from './filters';
 import type { JobFacts } from './job-facts';
-import type { LanguageRequirement, ScoreFacts } from './scoring';
 
 /** Each module owns one Postgres schema; no other module queries it. */
 export const matchingSchema = pgSchema('matching');
@@ -41,7 +40,7 @@ export const targets = matchingSchema.table(
   (t) => [unique('targets_user_name').on(t.userId, t.name)],
 );
 
-/** A Job that passed the hard filters and the prerank of a Target. */
+/** A Job that passed the hard filters and the fact checks of a Target. */
 export const candidates = matchingSchema.table(
   'candidates',
   {
@@ -51,11 +50,8 @@ export const candidates = matchingSchema.table(
       .notNull()
       .references(() => targets.id),
     jobId: uuid('job_id').notNull(),
-    prerankScore: integer('prerank_score').notNull(),
     /** The place could not be resolved, so the radius was not checked. */
     unknownLocation: boolean('unknown_location').notNull(),
-    /** AI calls on this pair that failed for a reason of its own (an unusable answer); later ones wait behind fresher pairs. */
-    attempts: integer('attempts').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -117,7 +113,7 @@ export const tagOverrides = matchingSchema.table(
   ],
 );
 
-/** The AI fit score of one Job against one Target. A pair with no row here is unscored. */
+/** The fit score of one Job against one Target, computed in code from the Job facts when the Job became a candidate. */
 export const scores = matchingSchema.table(
   'scores',
   {
@@ -127,16 +123,11 @@ export const scores = matchingSchema.table(
       .notNull()
       .references(() => targets.id),
     jobId: uuid('job_id').notNull(),
-    /** 0 to 100, after the language cap. */
+    /** 0 to 100. */
     score: integer('score').notNull(),
+    /** The Job facts' reasons and red flags, shown with the score. */
     reasons: jsonb('reasons').$type<string[]>().notNull(),
     redFlags: jsonb('red_flags').$type<string[]>().notNull(),
-    /** What the posting demands, as the model extracted it. */
-    languages: jsonb('languages').$type<LanguageRequirement[]>().notNull(),
-    /** Judged in code against the Target's language ability; null when the Target sets none. */
-    languageMet: boolean('language_met'),
-    /** The facts the model extracted and the posting language read in code; null on scores made before them. */
-    facts: jsonb('facts').$type<ScoreFacts>(),
     scoredAt: timestamp('scored_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [

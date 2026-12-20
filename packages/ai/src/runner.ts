@@ -38,7 +38,7 @@ export class AiError extends Error {
 }
 
 /** Every feature that makes AI calls, as named in the call log. */
-export const AI_FEATURES = ['fit_score', 'job_facts', 'ai_merge', 'mail_classify'] as const;
+export const AI_FEATURES = ['job_facts', 'ai_merge', 'mail_classify'] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
 /** A model per feature; a feature not listed uses the runner's model. */

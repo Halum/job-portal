@@ -137,8 +137,6 @@ describe('applyPatch and the zod rules', () => {
   });
 
   it.each([
-    ['prerankTopN', 0],
-    ['prerankTopN', 1.5],
     ['goneColdDays', 0],
     ['goneColdDays', -1],
     ['goneColdDays', 1.5],
@@ -158,9 +156,11 @@ describe('applyPatch and the zod rules', () => {
     expect(emptyCriteria().goneColdDays).toBeNull();
   });
 
-  it('accepts prerankTopN of at least 1 and rejects blank words', () => {
-    expect(criteriaPatchSchema.safeParse({ prerankTopN: 1 }).success).toBe(true);
+  it('rejects blank words, and drops a stored prerankTopN (the prerank is gone)', () => {
     expect(criteriaPatchSchema.safeParse({ keywords: [' '] }).success).toBe(false);
+    expect(criteriaSchema.parse({ ...emptyCriteria(), prerankTopN: 5 })).not.toHaveProperty(
+      'prerankTopN',
+    );
   });
 
   it('caps the number and the length of words', () => {

@@ -27,15 +27,15 @@ export const runs = pipelineSchema.table(
     status: text('status').$type<RunStatus>().notNull(),
     fetched: integer('fetched').notNull().default(0),
     newPostings: integer('new_postings').notNull().default(0),
-    /** Job and Target pairs that passed the hard filters and the prerank in this run. */
+    /** Job and Target pairs that became candidates in this run (the name is kept from the prerank for the dashboard). */
     prerankPassed: integer('prerank_passed').notNull().default(0),
-    /** Job and Target pairs that got an AI fit score in this run (any candidate, not only new ones). */
+    /** Job and Target pairs that got a fit score in this run, computed in code from the Job facts. */
     scored: integer('scored').notNull().default(0),
     /** Of those, the pairs at or above the alert threshold. */
     tagged: integer('tagged').notNull().default(0),
     /** Jobs classified into Job facts in this run (any Job of the user, not only new ones). */
     classified: integer('classified').notNull().default(0),
-    /** Review items raised in this run for scores below the threshold (AI fit rejections). */
+    /** ai_fit_rejection Review items raised in this run for scores below the threshold, after a classification. */
     aiRejections: integer('ai_rejections').notNull().default(0),
     /** ai_merge Review items raised in this run. */
     aiMergeItems: integer('ai_merge_items').notNull().default(0),

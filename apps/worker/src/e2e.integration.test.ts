@@ -11,8 +11,8 @@ import { createApiServer } from '@job-portal/api';
 import { loadConfig } from '@job-portal/config';
 import { createLogger } from '@job-portal/shared';
 import { createFakeGmail, type FakeGmail } from '@job-portal/mail/testing';
-import { assessmentFor, factsFor } from '@job-portal/matching/testing';
-import { EMPLOYMENT_TYPES, ROLE_FAMILIES, SENIORITIES } from '@job-portal/matching';
+import { factsFor } from '@job-portal/matching/testing';
+import { DROP_REASONS, EMPLOYMENT_TYPES, ROLE_FAMILIES, SENIORITIES } from '@job-portal/matching';
 import { CAREER_EDIT_REASONS, CAREER_ITEM_KINDS, MASTER_KINDS } from '@job-portal/documents';
 import { composeApp, type App } from './compose';
 import { startWorker, type WorkerHandle } from './worker';
@@ -58,6 +58,7 @@ interface RunOut {
   status: string;
   classified: number;
   fetched: number;
+  prerankPassed: number;
   scored: number;
   aiRejections: number;
 }
@@ -119,15 +120,21 @@ describe('worker cycle through the real MCP endpoint', () => {
   let appliedJobId = '';
 
   const aiAnswer = (prompt: string): object => {
-    if (prompt.includes('You extract facts from a job posting')) {
-      // Koch fits, the merged "Beispiel Stelle 1" does not.
-      const fits = prompt.includes('Koch (m/w/d)');
-      return assessmentFor(fits ? 85 : 25, {
-        reasons: [fits ? 'kitchen role' : 'unrelated role'],
-      });
-    }
     if (prompt.includes('You classify a job posting into fixed facts')) {
-      return factsFor({ primaryFamily: 'other', reasons: ['kitchen role'] });
+      // Koch is backend work (85 for the Target), the merged "Beispiel Stelle 1" only touches it (58, below the
+      // threshold), every other posting has no software core and drops on its role family.
+      const notes = { inGermany: 'unknown' as const };
+      if (prompt.includes('"title":"Koch (m/w/d)"'))
+        return factsFor({ ...notes, reasons: ['kitchen role'] });
+      if (prompt.includes('"title":"Beispiel Stelle 1 (m/w/d)"'))
+        return factsFor({
+          ...notes,
+          primaryFamily: 'other',
+          secondaryFamilies: ['backend'],
+          seniority: 'unknown',
+          reasons: ['unrelated role'],
+        });
+      return factsFor({ primaryFamily: 'other', reasons: ['unrelated role'] });
     }
     if (prompt.includes('You sort a reply')) {
       return { kind: 'rejection', jobId: appliedJobId, confidence: 'high', summary: 'A refusal.' };
@@ -238,6 +245,7 @@ describe('worker cycle through the real MCP endpoint', () => {
       name: 'odd minijob',
       criteria: {
         keywords: ['koch', 'beispiel stelle 1 (m/w/d)'],
+        roleFamilies: ['backend'],
         locations: ['Musterstadt'],
         radiusKm: 7,
       },
@@ -277,7 +285,7 @@ describe('worker cycle through the real MCP endpoint', () => {
     await Promise.all([pg.stop(), redis.stop()]);
   });
 
-  it('fetches, merges, prefilters, scores, sends the digest and applies the mail, all visible through MCP', async () => {
+  it('fetches, merges, classifies, drops, scores, sends the digest and applies the mail, all visible through MCP', async () => {
     const deadline = Date.now() + 45_000;
     for (;;) {
       const { runs } = await call<{ runs: RunOut[] }>('get_run_history');
@@ -298,7 +306,7 @@ describe('worker cycle through the real MCP endpoint', () => {
     expect(merged?.postings).toHaveLength(2);
     const koch = jobs.find((j) => j.title === 'Koch (m/w/d)');
 
-    // Prerank and score: two candidates, one tagged and one below the threshold with its Review item.
+    // Job facts and fit score: two candidates, one tagged and one below the threshold with its Review item.
     const history = await call<{ runs: RunOut[]; aiTotals: object }>('get_run_history');
     // The JSearch run fetched two postings: one from JSearch and one from the LinkedIn API, merged into one Job.
     expect(history.runs.map((r) => r.fetched).sort((x, y) => x - y)).toEqual([2, 6, 12]);
@@ -306,14 +314,31 @@ describe('worker cycle through the real MCP endpoint', () => {
     expect(history.runs.reduce((n, r) => n + r.aiRejections, 0)).toBe(1);
     // Job facts: every Job but the one with an application status is classified once.
     expect(history.runs.reduce((n, r) => n + r.classified, 0)).toBe(18);
-    // 18 Job facts, two scores and one mail.
-    expect(history.aiTotals).toMatchObject({ calls: 21, failures: 0 });
+    expect(history.runs.reduce((n, r) => n + r.prerankPassed, 0)).toBe(2);
+    // 18 Job facts and one mail: the fit score needs no AI call.
+    expect(history.aiTotals).toMatchObject({ calls: 19, failures: 0 });
     const target = (await call<{ targets: { id: string }[] }>('list_targets')).targets[0];
     const byTarget = await call<{ jobs: JobOut[] }>('list_jobs', {
       targetId: target?.id,
       minScore: 70,
     });
     expect(byTarget.jobs.map((j) => j.id)).toEqual([koch?.id]);
+    // Every other classified Job is dropped for the Target on its role family, shown in get_job.
+    const dropped = await call<{ jobs: { id: string; drop: { reason: string } }[] }>('list_jobs', {
+      targetId: target?.id,
+      dropped: true,
+      limit: 100,
+    });
+    expect(new Set(dropped.jobs.map((j) => j.drop.reason))).toEqual(new Set(['role_family']));
+    const other = await call<{ job: { drops: { reason: string; detail: unknown }[] } }>('get_job', {
+      jobId: dropped.jobs[0]?.id,
+    });
+    expect(other.job.drops).toEqual([
+      expect.objectContaining({
+        reason: 'role_family',
+        detail: { primaryFamily: 'other', secondaryFamilies: [] },
+      }),
+    ]);
 
     // Digest to the webhook: the tagged Job is in it, the rejected one is not.
     const digests = webhook
@@ -340,15 +365,19 @@ describe('worker cycle through the real MCP endpoint', () => {
       kind: 'ai_fit_rejection',
     });
     expect(items).toHaveLength(1);
-    expect(items[0]?.score).toBe(25);
+    expect(items[0]?.score).toBe(58);
     await call('decide_review', { id: items[0]?.id, decision: 'disagree' });
     const detail = await call<{ job: JobOut }>('get_job', { jobId: merged?.id });
-    expect(detail.job.scores[0]).toMatchObject({ score: 25, tagged: true });
+    expect(detail.job.scores[0]).toMatchObject({ score: 58, tagged: true });
     // Every Job was classified once into Job facts, shown with the runner and model that answered.
     expect(detail.job.facts).toMatchObject({
       runner: 'openrouter',
       model: 'vendor/model',
-      facts: { primaryFamily: 'other', employmentType: 'full_time' },
+      facts: {
+        primaryFamily: 'other',
+        secondaryFamilies: ['backend'],
+        employmentType: 'full_time',
+      },
     });
     const tagged = await call<{ jobs: JobOut[] }>('list_jobs', {
       targetId: target?.id,
@@ -430,7 +459,7 @@ describe('worker cycle through the real MCP endpoint', () => {
 
   it('every backticked snake_case tool name in any skill file is a registered tool', async () => {
     const registered = new Set((await client.listTools()).tools.map((t) => t.name));
-    // Enum values the skills quote (document kinds, Career bank kinds, a revision reason, Target criteria values); everything else must be a tool.
+    // Enum values the skills quote (document kinds, Career bank kinds, a revision reason, Target criteria values, Drop reasons); everything else must be a tool.
     const values = new Set<string>([
       ...MASTER_KINDS,
       ...CAREER_ITEM_KINDS,
@@ -438,6 +467,7 @@ describe('worker cycle through the real MCP endpoint', () => {
       ...ROLE_FAMILIES,
       ...EMPLOYMENT_TYPES,
       ...SENIORITIES,
+      ...DROP_REASONS,
     ]);
     const dir = new URL('../../../skills/', import.meta.url);
     const files = readdirSync(dir)

@@ -25,7 +25,6 @@ describe('loadConfig', () => {
         ashby: null,
         jsearch: null,
       },
-      prerankTopN: 20,
       boardRequestsPerSecond: 2,
       ai: null,
       aiBackup: null,
@@ -203,16 +202,6 @@ describe('loadConfig', () => {
     });
   });
 
-  describe('prerank default', () => {
-    it('defaults to 20, reads an override, and needs an integer of at least 1', () => {
-      expect(loadConfig(valid).prerankTopN).toBe(20);
-      expect(loadConfig({ ...valid, PRERANK_TOP_N: '5' }).prerankTopN).toBe(5);
-      for (const bad of ['0', '-1', '1.5', 'abc']) {
-        expect(() => loadConfig({ ...valid, PRERANK_TOP_N: bad })).toThrow('PRERANK_TOP_N');
-      }
-    });
-  });
-
   describe('bambase source', () => {
     it('is not scheduled until its interval is set, and an empty value counts as unset', () => {
       expect(loadConfig(valid).sources.bambase).toBeNull();
@@ -322,9 +311,9 @@ describe('loadConfig', () => {
 
       it('reads feature=model pairs for a chat completions runner, spaces trimmed', () => {
         expect(
-          loadConfig({ ...th, AI_FEATURE_MODELS: 'fit_score=vendor/a, mail_classify = vendor/b' })
+          loadConfig({ ...th, AI_FEATURE_MODELS: 'job_facts=vendor/a, mail_classify = vendor/b' })
             .ai,
-        ).toMatchObject({ featureModels: { fit_score: 'vendor/a', mail_classify: 'vendor/b' } });
+        ).toMatchObject({ featureModels: { job_facts: 'vendor/a', mail_classify: 'vendor/b' } });
         const or = {
           ...valid,
           AI_RUNNER: 'openrouter',
@@ -342,21 +331,27 @@ describe('loadConfig', () => {
         });
       });
 
-      it.each(['fit_scor=vendor/a', 'fit_score', 'fit_score=', 'fit_score=a,fit_score=b'])(
+      it.each(['job_fact=vendor/a', 'job_facts', 'job_facts=', 'job_facts=a,job_facts=b'])(
         'rejects %s, naming the entry',
         (bad) => {
           expect(() => loadConfig({ ...th, AI_FEATURE_MODELS: bad })).toThrow(
-            /AI_FEATURE_MODELS: .*fit_scor/,
+            /AI_FEATURE_MODELS: .*job_fact/,
           );
         },
       );
+
+      it('refuses fit_score, removed with the fit score call: the env file must name job_facts', () => {
+        expect(() => loadConfig({ ...th, AI_FEATURE_MODELS: 'fit_score=vendor/a' })).toThrow(
+          'AI_FEATURE_MODELS: unknown feature in fit_score=vendor/a',
+        );
+      });
 
       it('is refused with the claude runner', () => {
         const env = {
           ...valid,
           AI_RUNNER: 'claude',
           CLAUDE_MODEL: 'sonnet',
-          AI_FEATURE_MODELS: 'fit_score=opus',
+          AI_FEATURE_MODELS: 'job_facts=opus',
         };
         expect(() => loadConfig(env)).toThrow(
           'AI_FEATURE_MODELS: not supported when AI_RUNNER is claude',

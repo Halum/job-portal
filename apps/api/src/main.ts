@@ -46,7 +46,6 @@ try {
       const states = await tracker.getStates(userId, ids);
       return new Set(ids.filter((id) => states.get(id)?.applicationStatus != null));
     },
-    defaultPrerankTopN: config.prerankTopN,
   });
   const review = createReview(db);
   // The API only applies decided ai_merge items (no runner here); the worker raises them.

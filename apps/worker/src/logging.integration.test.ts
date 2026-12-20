@@ -3,7 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { loadConfig, secretValues } from '@job-portal/config';
 import { createLogger } from '@job-portal/shared';
-import { assessmentFor, factsFor } from '@job-portal/matching/testing';
+import { factsFor } from '@job-portal/matching/testing';
 import { composeApp, type App } from './compose';
 
 // One JSearch run as main.ts wires it, against a fake network, with every log line collected: the run's lines
@@ -29,7 +29,7 @@ const jsearch = JSON.stringify({
   },
 });
 
-const network = ((input: string | URL | Request, init?: RequestInit) => {
+const network = ((input: string | URL | Request) => {
   const url = new URL(
     typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
   );
@@ -41,11 +41,7 @@ const network = ((input: string | URL | Request, init?: RequestInit) => {
         choices: [
           {
             message: {
-              content: JSON.stringify(
-                typeof init?.body === 'string' && init.body.includes('You classify a job posting')
-                  ? factsFor()
-                  : assessmentFor(85, { reasons: ['fits'] }),
-              ),
+              content: JSON.stringify(factsFor()),
             },
           },
         ],
@@ -125,9 +121,6 @@ describe('log lines of one worker run', () => {
       'step.start:job_facts',
       'ai.call:job_facts',
       'step.end:job_facts',
-      'step.start:scoring',
-      'ai.call:scoring',
-      'step.end:scoring',
       'step.start:notifications',
       'notify.send:notifications',
       'step.end:notifications',
@@ -144,22 +137,14 @@ describe('log lines of one worker run', () => {
       outcome: 'ok',
       jobId: expect.any(String) as string,
     });
-    expect(out.find((l) => l['event'] === 'ai.call' && l['feature'] === 'fit_score')).toMatchObject(
-      {
-        feature: 'fit_score',
-        outcome: 'ok',
-        costUsd: 0.001,
-        jobId: expect.any(String) as string,
-        targetId: expect.any(String) as string,
-      },
-    );
     expect(out.at(-1)).toMatchObject({
       event: 'run.end',
       status: 'completed',
+      prerankPassed: 1,
       scored: 1,
       classified: 1,
-      // One Job facts call and one fit score call.
-      aiCostUsd: 0.002,
+      // One Job facts call; the fit score needs none.
+      aiCostUsd: 0.001,
     });
 
     const text = lines.join('\n');

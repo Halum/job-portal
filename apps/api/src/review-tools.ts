@@ -49,7 +49,10 @@ const itemOut = z.object({
   subject: z.record(z.string(), z.string()),
   postings: z.array(postingOut).describe('Links to check before deciding.'),
   target: z.object({ id: z.string(), name: z.string() }).nullable(),
-  score: z.number().nullable().describe('AI fit score of an ai_fit_rejection; null otherwise.'),
+  score: z
+    .number()
+    .nullable()
+    .describe('Fit score (computed from the Job facts) of an ai_fit_rejection; null otherwise.'),
   reasons: z.array(z.string()),
   redFlags: z.array(z.string()),
   mail: z
