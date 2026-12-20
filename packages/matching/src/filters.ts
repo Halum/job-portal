@@ -31,7 +31,7 @@ export type Drop =
   | { reason: 'remote_not_allowed'; detail: null }
   | { reason: 'too_far'; detail: { distanceKm: number; nearest: string } }
   | { reason: 'no_keyword_match'; detail: null }
-  | { reason: 'below_top_n'; detail: { prerankScore: number; topN: number } };
+  | { reason: 'below_top_n'; detail: { prerankScore: number; cutoffScore: number; topN: number } };
 
 export type FilterOutcome =
   | {
@@ -113,11 +113,12 @@ export function hardFilter(
   const [nearest] = targets
     .map((t) => ({ wanted: t.wanted, km: distanceKm(t.place, at) }))
     .sort((a, b) => a.km - b.km);
+  if (!nearest) throw new Error('too_far without a Target location');
   return {
     pass: false,
     drop: {
       reason: 'too_far',
-      detail: { distanceKm: Math.round(nearest?.km ?? 0), nearest: nearest?.wanted ?? '' },
+      detail: { distanceKm: Math.round(nearest.km), nearest: nearest.wanted },
     },
   };
 }
@@ -176,7 +177,8 @@ export interface Passed {
 
 /**
  * Hard filters then prerank of one Target over the given Jobs: the candidates, and every other Job
- * with the first check that dropped it.
+ * with the first check that dropped it. The top N cut is within these Jobs only (a run's new Jobs, or
+ * every stored Job on a rematch); cutoffScore is the prerank score of the last Job kept.
  */
 export function matchTarget(
   jobs: MatchableJob[],
@@ -199,6 +201,8 @@ export function matchTarget(
   }
   const passed = prerank(scored, topN, keywords.length > 0);
   const kept = new Set(passed.map((p) => p.job.id));
+  // A Job is cut below the top N only when N were kept, so the last one kept always exists then.
+  const cutoffScore = passed.at(-1)?.score ?? 0;
   for (const s of scored) {
     if (kept.has(s.job.id)) continue;
     dropped.push({
@@ -206,7 +210,7 @@ export function matchTarget(
       drop:
         keywords.length > 0 && s.score === 0
           ? { reason: 'no_keyword_match', detail: null }
-          : { reason: 'below_top_n', detail: { prerankScore: s.score, topN } },
+          : { reason: 'below_top_n', detail: { prerankScore: s.score, cutoffScore, topN } },
     });
   }
   return { passed, dropped };

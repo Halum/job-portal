@@ -12,7 +12,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Criteria } from './criteria';
-import type { Drop } from './filters';
+import { DROP_REASONS, type Drop } from './filters';
 import type { LanguageRequirement } from './scoring';
 
 /** Each module owns one Postgres schema; no other module queries it. */
@@ -117,6 +117,9 @@ export const scores = matchingSchema.table(
  * Why a Job did not become a candidate of a Target: the first check that dropped it. Replaced the way
  * candidates are; a Job that becomes a candidate loses its row.
  */
+const inList = (values: readonly string[]): ReturnType<typeof sql.raw> =>
+  sql.raw(values.map((v) => `'${v}'`).join(', '));
+
 export const drops = matchingSchema.table(
   'drops',
   {
@@ -132,6 +135,7 @@ export const drops = matchingSchema.table(
   },
   (t) => [
     unique('drops_target_job').on(t.targetId, t.jobId),
+    check('drops_reason', sql`${t.reason} in (${inList(DROP_REASONS)})`),
     index('drops_user_job_idx').on(t.userId, t.jobId),
   ],
 );

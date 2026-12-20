@@ -114,4 +114,28 @@ describe('drop reasons against real Postgres', () => {
     await matching.upsertTarget(USER, { name: 'drops', paused: true });
     expect(await reasons({ targetId })).toEqual({});
   });
+
+  it('the updateGlobalDefaults rematch rewrites the drop rows of every active Target, a paused one keeps none', async () => {
+    const user = '00000000-0000-4000-8000-000000000003';
+    jobs = [job(40), job(41, { title: 'Alpha Zeitarbeit' })];
+    applied = new Set();
+    const a = (await matching.upsertTarget(user, { name: 'a', criteria: { keywords: ['alpha'] } }))
+      .id;
+    const b = (await matching.upsertTarget(user, { name: 'b', criteria: { keywords: [] } })).id;
+    const p = (
+      await matching.upsertTarget(user, {
+        name: 'p',
+        paused: true,
+        criteria: { keywords: ['alpha'] },
+      })
+    ).id;
+    expect(await reasons({ targetId: a }, user)).toEqual({});
+    expect(await reasons({ targetId: b }, user)).toEqual({});
+    await matching.updateGlobalDefaults(user, { exclusionWords: ['zeitarbeit'] });
+    expect(await reasons({ targetId: a }, user)).toEqual({ [J(41)]: 'exclusion_word' });
+    expect(await reasons({ targetId: b }, user)).toEqual({ [J(41)]: 'exclusion_word' });
+    expect(await reasons({ targetId: p }, user)).toEqual({});
+    await matching.updateGlobalDefaults(user, { exclusionWords: null });
+    expect(await reasons({ targetId: a }, user)).toEqual({});
+  });
 });

@@ -1,5 +1,5 @@
 {
-  "id": "8eb2771d-0220-4b2c-9620-42d89f84c549",
+  "id": "0830d6c7-d3a2-4f5e-9029-cc30ba32a647",
   "prevId": "e0e12640-3f9b-4b73-a4ce-037a98becbe1",
   "version": "7",
   "dialect": "postgresql",
@@ -214,7 +214,12 @@
         }
       },
       "policies": {},
-      "checkConstraints": {},
+      "checkConstraints": {
+        "drops_reason": {
+          "name": "drops_reason",
+          "value": "\"matching\".\"drops\".\"reason\" in ('already_applied', 'exclusion_word', 'blocked_company', 'remote_not_allowed', 'too_far', 'no_keyword_match', 'below_top_n')"
+        }
+      },
       "isRLSEnabled": false
     },
     "matching.global_defaults": {

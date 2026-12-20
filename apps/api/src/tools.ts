@@ -144,7 +144,7 @@ const dropSchema = z.object({
     .record(z.string(), z.union([z.string(), z.number()]))
     .nullable()
     .describe(
-      'What the check found: word (exclusion_word), entry (blocked_company), distanceKm and nearest (too_far), prerankScore and topN (below_top_n); null for the others',
+      'What the check found: word (exclusion_word), entry (blocked_company), distanceKm and nearest (too_far), prerankScore, cutoffScore (the prerank score of the last Job kept) and topN (below_top_n, a cut within the Jobs evaluated together: the new Jobs of one run, or every stored Job when the Target or the Global defaults were edited); null for the others',
     ),
 });
 

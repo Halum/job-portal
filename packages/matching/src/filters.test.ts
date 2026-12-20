@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { emptyCriteria, resolveCriteria, type Criteria } from './criteria';
-import { hardFilter, matchTarget, prerank, prerankScore, type MatchableJob } from './filters';
+import {
+  hardFilter,
+  matchTarget,
+  prerank,
+  prerankScore,
+  type Drop,
+  type DROP_REASONS,
+  type MatchableJob,
+} from './filters';
 import { createPlaceTable } from './places';
 
 const places = createPlaceTable(
@@ -247,7 +255,7 @@ describe('matchTarget drop reasons', () => {
       passed: ['both', 'title'].sort(),
       dropped: {
         none: { reason: 'no_keyword_match', detail: null },
-        raw: { reason: 'below_top_n', detail: { prerankScore: 1, topN: 2 } },
+        raw: { reason: 'below_top_n', detail: { prerankScore: 1, cutoffScore: 3, topN: 2 } },
       },
     });
   });
@@ -264,7 +272,13 @@ describe('matchTarget drop reasons', () => {
     );
     expect(ids(r)).toEqual({
       passed: ['new'],
-      dropped: { old: { reason: 'below_top_n', detail: { prerankScore: 0, topN: 1 } } },
+      dropped: {
+        old: { reason: 'below_top_n', detail: { prerankScore: 0, cutoffScore: 0, topN: 1 } },
+      },
     });
   });
+});
+
+it('DROP_REASONS and the Drop union name the same reasons', () => {
+  expectTypeOf<Drop['reason']>().toEqualTypeOf<(typeof DROP_REASONS)[number]>();
 });
