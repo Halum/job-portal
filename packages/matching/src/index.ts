@@ -10,6 +10,7 @@ export {
   EMPLOYMENT_TYPES,
   IN_GERMANY,
   LANGUAGE_CAP,
+  ROLE_FAMILIES,
   ROLE_MATCHES,
   SENIORITIES,
   WORK_MODES,
@@ -25,6 +26,7 @@ export {
   type Assessment,
   type LanguageRequirement,
   type PostingLanguage,
+  type RoleFamily,
   type ScoreFacts,
   type ScoreOutcome,
 } from './scoring';
