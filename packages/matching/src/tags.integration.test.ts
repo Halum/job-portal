@@ -3,6 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import type { Ai } from '@job-portal/ai';
 import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
+import { assessmentFor } from './testing';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -22,18 +23,15 @@ describe('new tags against real Postgres', () => {
   let matching: Matching;
   let targetId: string;
   const scores = new Map<string, number>([
-    [J(1), 80],
+    [J(1), 85],
     [J(2), 50],
   ]);
   const ai: Ai = {
     run: (_user, _feature, prompt, parse) => {
       const n = [1, 2].find((i) => prompt.includes(`Alpha role ${String(i)}`)) ?? 1;
-      const text = JSON.stringify({
-        score: scores.get(J(n)),
-        reasons: [`reason ${String(n)}`],
-        redFlags: [],
-        languages: [],
-      });
+      const text = JSON.stringify(
+        assessmentFor(scores.get(J(n)) ?? 0, { reasons: [`reason ${String(n)}`] }),
+      );
       return Promise.resolve({ value: parse(text), model: 'vendor/model', costUsd: null });
     },
   };
@@ -65,7 +63,7 @@ describe('new tags against real Postgres', () => {
         jobId: J(1),
         targetId,
         targetName: 'alpha',
-        score: 80,
+        score: 85,
         reasons: ['reason 1'],
         override: false,
       },

@@ -78,11 +78,17 @@ describe('claude -p runner', () => {
       DATABASE_URL: 'postgres://secret',
       MCP_BEARER_TOKEN: 'secret',
       OPENROUTER_API_KEY: 'secret',
+      TOKENHARBOR_API_KEY: 'secret',
     });
     expect(seen.cwd).not.toBe(process.cwd());
     expect(existsSync(seen.cwd) && readdirSync(seen.cwd)).toEqual([]);
     expect(seen.env).toContain('ANTHROPIC_API_KEY');
-    for (const secret of ['DATABASE_URL', 'MCP_BEARER_TOKEN', 'OPENROUTER_API_KEY']) {
+    for (const secret of [
+      'DATABASE_URL',
+      'MCP_BEARER_TOKEN',
+      'OPENROUTER_API_KEY',
+      'TOKENHARBOR_API_KEY',
+    ]) {
       expect(seen.env).not.toContain(secret);
     }
   });

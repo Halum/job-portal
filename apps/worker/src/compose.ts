@@ -45,7 +45,7 @@ export interface App {
   notifications: Notifications | null;
   mail: Mail;
   /** The Gmail poll as a schedule; null when Gmail or the AI runner is not configured. */
-  mailSchedule: ScheduledCheck | null;
+  mailSchedule: ScheduledCheck<object> | null;
   pipeline: Pipeline;
   goneCold: GoneColdCheck;
   /** The Sources as scheduled, one entry per configured Source. */
@@ -77,11 +77,25 @@ export async function composeApp(
   const runner: AiRunner | null =
     config.ai === null
       ? null
-      : config.ai.runner === 'openrouter'
-        ? createOpenRouterRunner({ apiKey: config.ai.apiKey, model: config.ai.model, ...net })
-        : createClaudeRunner(config.ai);
+      : config.ai.runner === 'claude'
+        ? createClaudeRunner(config.ai)
+        : // OpenRouter and Token Harbor are one chat completions runner under their own name.
+          createOpenRouterRunner({
+            name: config.ai.runner,
+            apiKey: config.ai.apiKey,
+            model: config.ai.model,
+            ...net,
+          });
   const aiLog = createAiLog(db);
-  const ai = runner === null ? undefined : createAi(aiLog, runner);
+  const ai =
+    runner === null
+      ? undefined
+      : createAi(
+          aiLog,
+          runner,
+          config.ai?.runner === 'claude' ? {} : config.ai?.featureModels,
+          logger,
+        );
   const review = createReview(db);
   // A Job with any application status is skipped by matching (hasApplication, from the Tracker).
   // (`discovery` and `tracker` are created below; the callbacks only run during a run, after they exist.)
@@ -106,7 +120,7 @@ export async function composeApp(
     requestsPerSecond: config.boardRequestsPerSecond,
     ...(fetchImpl ? { inner: fetchImpl } : {}),
     onError: (err) => {
-      logger.error({ err }, 'rate limit redis error');
+      logger.error({ event: 'redis.error', err }, 'rate limit redis error');
     },
   });
   const watchlist = createWatchlist(db);
@@ -117,6 +131,7 @@ export async function composeApp(
     userId: user.id,
     requestLog: createRequestLog(db),
     ...(fetchImpl ? { directFetch: fetchImpl } : {}),
+    logger,
   });
   // Discovery snapshots its Sources, so it is created only now, with every one of them in the list.
   const discovery = createDiscovery(db, sources, logger);
@@ -160,18 +175,20 @@ export async function composeApp(
     maxReadFailures: config.gmailMaxReadFailures,
     log: logger,
   });
-  const mailSchedule: ScheduledCheck | null =
+  const mailSchedule: ScheduledCheck<object> | null =
     config.gmail && ai
       ? { intervalMinutes: config.gmail.intervalMinutes, run: () => mail.poll(user.id) }
       : null;
   if (mailSchedule === null) {
     logger.info(
+      { event: 'feature.skipped', feature: 'mail' },
       config.gmail
         ? 'Gmail is configured but AI_RUNNER is not: the mail poll is skipped'
         : 'no Gmail credentials: the mail poll is skipped',
     );
   }
   const pipeline = createPipeline(db, discovery, {
+    log: logger,
     matching,
     ...(ai ? { scoring: matching, aiMerge } : {}),
     ...(notifications ? { notifications } : {}),

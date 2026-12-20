@@ -100,6 +100,30 @@ describe('AI call log against real Postgres', () => {
     });
   });
 
+  it('sends each feature its own model where one is set, logs it, and the rest use the runner model', async () => {
+    const asked: (string | undefined)[] = [];
+    let fail = false;
+    const perModel: AiRunner = {
+      name: 'tokenharbor',
+      model: 'm0',
+      complete: (_prompt, model) => {
+        asked.push(model);
+        if (fail) return Promise.reject(new AiError('provider', 'down'));
+        return Promise.resolve(ok({ model: model ?? 'm0' }));
+      },
+    };
+    const log = createAiLog(handle.db);
+    const ai = createAi(log, perModel, { fit_score: 'm-fit' });
+    await ai.run(USER, 'fit_score', 'p', parse);
+    expect((await log.recent(USER, 1))[0]).toMatchObject({ feature: 'fit_score', model: 'm-fit' });
+    await ai.run(USER, 'mail_classify', 'p', parse);
+    expect((await log.recent(USER, 1))[0]).toMatchObject({ feature: 'mail_classify', model: 'm0' });
+    fail = true;
+    await expect(ai.run(USER, 'fit_score', 'p', parse)).rejects.toBeInstanceOf(AiError);
+    expect((await log.recent(USER, 1))[0]).toMatchObject({ outcome: 'error', model: 'm-fit' });
+    expect(asked).toEqual(['m-fit', undefined, 'm-fit']);
+  });
+
   it('totals of a user with no calls are zero', async () => {
     expect(await createAiLog(handle.db).totals('00000000-0000-4000-8000-0000000000ff')).toEqual({
       calls: 0,

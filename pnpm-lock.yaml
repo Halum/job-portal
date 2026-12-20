@@ -198,6 +198,9 @@ importers:
       '@job-portal/db':
         specifier: workspace:*
         version: link:../db
+      '@job-portal/shared':
+        specifier: workspace:*
+        version: link:../shared
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(postgres@4.1.1)
@@ -341,6 +344,9 @@ importers:
       '@job-portal/review':
         specifier: workspace:*
         version: link:../review
+      '@job-portal/shared':
+        specifier: workspace:*
+        version: link:../shared
       drizzle-orm:
         specifier: 0.45.4
         version: 0.45.4(postgres@4.1.1)

@@ -202,7 +202,7 @@ describe('worker against real Postgres and Redis', () => {
         intervalMinutes: 10,
         run: () => {
           polls += 1;
-          return Promise.resolve();
+          return Promise.resolve({});
         },
       },
       logger,

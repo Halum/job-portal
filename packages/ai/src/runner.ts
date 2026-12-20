@@ -13,16 +13,28 @@ export const AI_ERROR_CLASSES = [
 ] as const;
 export type AiErrorClass = (typeof AI_ERROR_CLASSES)[number];
 
+/** Characters of an unusable answer kept for the log (fit_score and ai_merge only). */
+export const SNIPPET_CHARS = 200;
+
 /** A failed AI call. The message never holds the prompt or a key, so it is safe to store and show. */
 export class AiError extends Error {
   override name = 'AiError';
   constructor(
     readonly errorClass: AiErrorClass,
     message: string,
+    /** Start of an unusable answer, raised by the runner itself; logged only for features whose answers hold public job data. */
+    readonly snippet?: string,
   ) {
     super(message);
   }
 }
+
+/** Every feature that makes AI calls, as named in the call log. */
+export const AI_FEATURES = ['fit_score', 'ai_merge', 'mail_classify'] as const;
+export type AiFeature = (typeof AI_FEATURES)[number];
+
+/** A model per feature; a feature not listed uses the runner's model. */
+export type FeatureModels = Partial<Record<AiFeature, string>>;
 
 /** Effort levels `claude -p --effort` accepts. */
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -50,8 +62,9 @@ export interface AiResult {
 /** The one interface behind every AI call: a prompt in, text out, or an AiError. */
 export interface AiRunner {
   /** Which implementation this is, for the call log. */
-  readonly name: 'openrouter' | 'claude';
+  readonly name: 'openrouter' | 'tokenharbor' | 'claude';
   /** The configured model, for the log of a call that failed before an answer named one. */
   readonly model: string;
-  complete: (prompt: string) => Promise<AiResult>;
+  /** `model` replaces the configured model for this call (the claude runner ignores it). */
+  complete: (prompt: string, model?: string) => Promise<AiResult>;
 }

@@ -10,6 +10,7 @@ import { createWatchlist } from '@job-portal/boards';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { createDiscovery } from '@job-portal/discovery';
 import { createMatching } from '@job-portal/matching';
+import { assessmentFor } from '@job-portal/matching/testing';
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
 import { createPipeline } from '@job-portal/pipeline';
@@ -46,12 +47,12 @@ describe('Review queue over MCP', () => {
     model: 'vendor/model',
     complete: (prompt) =>
       Promise.resolve({
-        text: JSON.stringify({
-          score: prompt.includes('Strong') ? 88 : 41,
-          reasons: ['fits'],
-          redFlags: ['far'],
-          languages: [],
-        }),
+        text: JSON.stringify(
+          assessmentFor(prompt.includes('Strong') ? 85 : 40, {
+            reasons: ['fits'],
+            redFlags: ['far'],
+          }),
+        ),
         model: 'vendor/model-routed',
         inputTokens: 100,
         outputTokens: 20,
@@ -160,7 +161,7 @@ describe('Review queue over MCP', () => {
       status: 'pending',
       model: 'vendor/model-routed',
       target: { id: targetId, name: 'alpha' },
-      score: 41,
+      score: 40,
       reasons: ['fits'],
       redFlags: ['far'],
     });
@@ -191,7 +192,7 @@ describe('Review queue over MCP', () => {
     const job = (await call('get_job', { jobId: weakOne })).out as {
       job: { scores: { tagged: boolean; score: number }[] };
     };
-    expect(job.job.scores[0]).toMatchObject({ tagged: true, score: 41 });
+    expect(job.job.scores[0]).toMatchObject({ tagged: true, score: 40 });
 
     await call('decide_review', { id: two.id, decision: 'confirm' });
     expect(await ids(false)).toEqual([weakTwo]);

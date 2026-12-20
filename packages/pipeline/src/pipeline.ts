@@ -3,6 +3,7 @@ import type { Db } from '@job-portal/db';
 import { emptyAiMergeResult, type AiMerge, type Discovery } from '@job-portal/discovery';
 import { emptyScoreResult, type Matching } from '@job-portal/matching';
 import type { Notifications } from '@job-portal/notifications';
+import { errorMessage, withLogContext, type Logger } from '@job-portal/shared';
 import { runs, type RunStatus } from './schema';
 
 export interface Run {
@@ -86,6 +87,11 @@ export interface PipelineOptions {
   notifications?: Pick<Notifications, 'afterRun'>;
   /** Names the AI runner in failure types (`ai:<runner>:<class>`). Default "ai". */
   aiRunnerName?: string;
+  /**
+   * Gets run.start, step.start and step.end per step and run.end lines; every line written during the run,
+   * by any module, carries runId, source and userId through the log context.
+   */
+  log?: Logger;
 }
 
 const DEFAULT_STALE_AFTER_MS = 60 * 60 * 1000;
@@ -132,6 +138,7 @@ export function createPipeline(
     scoring,
     notifications,
     aiRunnerName = 'ai',
+    log,
   }: PipelineOptions = {},
 ): Pipeline {
   /** Fails runs still "running" past the time bound that also match `scope`; returns how many. */
@@ -154,6 +161,165 @@ export function createPipeline(
     return failed.length;
   };
 
+  /** Times one step and logs its start and end; the end line carries the step's counts or its error. */
+  const step = async <T>(
+    name: string,
+    fn: () => Promise<T>,
+    counts: (result: T) => Record<string, unknown>,
+  ): Promise<T> => {
+    const t = Date.now();
+    log?.info({ event: 'step.start', step: name }, `${name} started`);
+    try {
+      const result = await withLogContext({ step: name }, fn);
+      log?.info(
+        { event: 'step.end', step: name, ok: true, durationMs: Date.now() - t, ...counts(result) },
+        `${name} done`,
+      );
+      return result;
+    } catch (err) {
+      log?.error(
+        { event: 'step.end', step: name, ok: false, durationMs: Date.now() - t, err },
+        `${name} failed`,
+      );
+      throw err;
+    }
+  };
+
+  /** The counts of a step result that carries error lines: everything but the lines, plus how many. */
+  const withErrorCount = ({ errors, ...rest }: { errors: string[] }): Record<string, unknown> => ({
+    ...rest,
+    errorCount: errors.length,
+  });
+
+  /** One run after its row exists. */
+  const runOnce = async (
+    userId: string,
+    sourceId: string,
+    started: { id: string; startedAt: Date },
+  ): Promise<Run> => {
+    /** Never throws: a failed Notifications step is returned as an error line. */
+    const notify = async (failing: string[], checked: string[]): Promise<string[]> => {
+      if (!notifications) return [];
+      try {
+        await step(
+          'notifications',
+          () => notifications.afterRun(userId, { since: started.startedAt, failing, checked }),
+          (sent) => ({ ...sent }),
+        );
+        return [];
+      } catch (err) {
+        return [`notifications failed: ${errorMessage(err)}`];
+      }
+    };
+
+    const finish = async (
+      values: Pick<
+        Run,
+        | 'status'
+        | 'fetched'
+        | 'newPostings'
+        | 'prerankPassed'
+        | 'scored'
+        | 'tagged'
+        | 'aiRejections'
+        | 'aiMergeItems'
+        | 'aiCalls'
+        | 'aiCostUsd'
+        | 'errors'
+      >,
+    ): Promise<Run> => {
+      // Only a run still "running" may finish: one failed as lost keeps its failed row.
+      const [run] = await db
+        .update(runs)
+        .set({ ...values, finishedAt: sql`now()` })
+        .where(and(eq(runs.id, started.id), eq(runs.status, 'running')))
+        .returning(columns);
+      if (run) return run;
+      const [current] = await db.select(columns).from(runs).where(eq(runs.id, started.id));
+      if (!current) throw new Error('run vanished');
+      return current;
+    };
+
+    try {
+      const { fetched, newPostings, jobIds, errors } = await step(
+        'discovery',
+        () => discovery.poll(userId, sourceId),
+        (r) => ({
+          fetched: r.fetched,
+          newPostings: r.newPostings,
+          newJobs: r.jobIds.length,
+          errorCount: r.errors.length,
+        }),
+      );
+      let prerankPassed = 0;
+      if (matching) {
+        try {
+          prerankPassed = (
+            await step(
+              'matching',
+              () => matching.run(userId, jobIds),
+              (r) => ({ ...r }),
+            )
+          ).prerankPassed;
+        } catch (err) {
+          errors.push(`matching failed: ${errorMessage(err)}`);
+        }
+      }
+      let merge = emptyAiMergeResult();
+      if (aiMerge) {
+        try {
+          merge = await step('ai_merge', () => aiMerge.run(userId), withErrorCount);
+          errors.push(...merge.errors);
+        } catch (err) {
+          errors.push(`AI merge failed: ${errorMessage(err)}`);
+        }
+      }
+      let ai = emptyScoreResult();
+      if (scoring) {
+        try {
+          ai = await step('scoring', () => scoring.score(userId), withErrorCount);
+          errors.push(...ai.errors);
+        } catch (err) {
+          errors.push(`scoring failed: ${errorMessage(err)}`);
+        }
+      }
+      const seen = observeFailures(sourceId, errors, ai.calls, aiRunnerName);
+      errors.push(...(await notify(seen.failing, seen.checked)));
+      return await finish({
+        status: errors.length > 0 ? 'completed_with_errors' : 'completed',
+        fetched,
+        newPostings,
+        prerankPassed,
+        scored: ai.scored,
+        tagged: ai.tagged,
+        aiRejections: ai.rejections,
+        aiMergeItems: merge.items,
+        aiCalls: ai.calls + merge.calls,
+        // null stays null (unknown) until some call reported a cost; 0 is a real cost.
+        aiCostUsd:
+          ai.costUsd === null && merge.costUsd === null
+            ? null
+            : (ai.costUsd ?? 0) + (merge.costUsd ?? 0),
+        errors,
+      });
+    } catch (err) {
+      const key = `source:${sourceId}`;
+      return finish({
+        status: 'failed',
+        fetched: 0,
+        newPostings: 0,
+        prerankPassed: 0,
+        scored: 0,
+        tagged: 0,
+        aiRejections: 0,
+        aiMergeItems: 0,
+        aiCalls: 0,
+        aiCostUsd: null,
+        errors: [errorMessage(err), ...(await notify([key], [key]))],
+      });
+    }
+  };
+
   return {
     async execute(userId, sourceId) {
       // A lost run would otherwise hold the one-active-run index until the next worker start.
@@ -165,109 +331,32 @@ export function createPipeline(
         .returning({ id: runs.id, startedAt: runs.startedAt });
       if (!started) return null;
 
-      /** Never throws: a failed Notifications step is returned as an error line. */
-      const notify = async (failing: string[], checked: string[]): Promise<string[]> => {
-        if (!notifications) return [];
-        try {
-          await notifications.afterRun(userId, { since: started.startedAt, failing, checked });
-          return [];
-        } catch (err) {
-          return [`notifications failed: ${err instanceof Error ? err.message : String(err)}`];
-        }
-      };
-
-      const finish = async (
-        values: Pick<
-          Run,
-          | 'status'
-          | 'fetched'
-          | 'newPostings'
-          | 'prerankPassed'
-          | 'scored'
-          | 'tagged'
-          | 'aiRejections'
-          | 'aiMergeItems'
-          | 'aiCalls'
-          | 'aiCostUsd'
-          | 'errors'
-        >,
-      ): Promise<Run> => {
-        // Only a run still "running" may finish: one failed as lost keeps its failed row.
-        const [run] = await db
-          .update(runs)
-          .set({ ...values, finishedAt: sql`now()` })
-          .where(and(eq(runs.id, started.id), eq(runs.status, 'running')))
-          .returning(columns);
-        if (run) return run;
-        const [current] = await db.select(columns).from(runs).where(eq(runs.id, started.id));
-        if (!current) throw new Error('run vanished');
-        return current;
-      };
-
-      try {
-        const { fetched, newPostings, jobIds, errors } = await discovery.poll(userId, sourceId);
-        let prerankPassed = 0;
-        if (matching) {
-          try {
-            prerankPassed = (await matching.run(userId, jobIds)).prerankPassed;
-          } catch (err) {
-            errors.push(`matching failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-        let merge = emptyAiMergeResult();
-        if (aiMerge) {
-          try {
-            merge = await aiMerge.run(userId);
-            errors.push(...merge.errors);
-          } catch (err) {
-            errors.push(`AI merge failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-        let ai = emptyScoreResult();
-        if (scoring) {
-          try {
-            ai = await scoring.score(userId);
-            errors.push(...ai.errors);
-          } catch (err) {
-            errors.push(`scoring failed: ${err instanceof Error ? err.message : String(err)}`);
-          }
-        }
-        const seen = observeFailures(sourceId, errors, ai.calls, aiRunnerName);
-        errors.push(...(await notify(seen.failing, seen.checked)));
-        return await finish({
-          status: errors.length > 0 ? 'completed_with_errors' : 'completed',
-          fetched,
-          newPostings,
-          prerankPassed,
-          scored: ai.scored,
-          tagged: ai.tagged,
-          aiRejections: ai.rejections,
-          aiMergeItems: merge.items,
-          aiCalls: ai.calls + merge.calls,
-          // null stays null (unknown) until some call reported a cost; 0 is a real cost.
-          aiCostUsd:
-            ai.costUsd === null && merge.costUsd === null
-              ? null
-              : (ai.costUsd ?? 0) + (merge.costUsd ?? 0),
+      return withLogContext({ runId: started.id, source: sourceId, userId }, async () => {
+        const t = Date.now();
+        log?.info({ event: 'run.start' }, 'run started');
+        const run = await runOnce(userId, sourceId, started);
+        const {
+          id: _id,
+          sourceId: _source,
+          startedAt: _start,
+          finishedAt: _end,
           errors,
-        });
-      } catch (err) {
-        const key = `source:${sourceId}`;
-        const message = err instanceof Error ? err.message : String(err);
-        return finish({
-          status: 'failed',
-          fetched: 0,
-          newPostings: 0,
-          prerankPassed: 0,
-          scored: 0,
-          tagged: 0,
-          aiRejections: 0,
-          aiMergeItems: 0,
-          aiCalls: 0,
-          aiCostUsd: null,
-          errors: [message, ...(await notify([key], [key]))],
-        });
-      }
+          ...counts
+        } = run;
+        const level =
+          run.status === 'completed' ? 'info' : run.status === 'failed' ? 'error' : 'warn';
+        log?.[level](
+          {
+            event: 'run.end',
+            ...counts,
+            errorCount: errors.length,
+            ...(errors.length > 0 ? { errors } : {}),
+            durationMs: Date.now() - t,
+          },
+          'run finished',
+        );
+        return run;
+      });
     },
 
     failStaleRuns() {

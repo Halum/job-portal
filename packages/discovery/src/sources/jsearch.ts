@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { Logger } from '@job-portal/shared';
 import type { FetchResult, NormalizedPosting, Source } from '../source';
 
 export const JSEARCH = 'jsearch';
@@ -63,6 +64,8 @@ export interface JsearchOptions {
   /** The searches to run, read on every fetch (the active Targets' keyword and location pairs). */
   queries: () => Promise<JsearchQuery[]>;
   fetch?: typeof fetch;
+  /** Gets one source.request line per request, like the request log row: never the key or the query text. */
+  logger?: Logger;
 }
 
 const optionalText = z.string().nullish();
@@ -215,6 +218,7 @@ export function createJsearchSource({
   language = null,
   queries,
   fetch: fetchImpl = fetch,
+  logger,
 }: JsearchOptions): Source & { stats: () => JsearchStats } {
   const countryName =
     new Intl.DisplayNames(['en'], { type: 'region' }).of(country.toUpperCase()) ?? country;
@@ -256,6 +260,7 @@ export function createJsearchSource({
   /** Sends one request on one slot and logs it. Returns the list of results or throws. */
   const send = async (s: Search, slot: Slot): Promise<unknown[]> => {
     const query = params(s, slot.api);
+    const sentAt = Date.now();
     requests += 1;
     counts.set(slotName(slot), (counts.get(slotName(slot)) ?? 0) + 1);
     const entry = (over: Partial<RequestLogEntry>): RequestLogEntry => ({
@@ -270,6 +275,12 @@ export function createJsearchSource({
       ...over,
     });
     const log = async (e: RequestLogEntry): Promise<void> => {
+      // The query text is the owner's search criteria: the line names the publisher and slot instead.
+      const { query: _query, ...fields } = e;
+      logger?.[e.status === 200 && e.failure === null ? 'info' : 'warn'](
+        { event: 'source.request', ...fields, durationMs: Date.now() - sentAt },
+        'source request',
+      );
       try {
         await requestLog.record(e);
       } catch {

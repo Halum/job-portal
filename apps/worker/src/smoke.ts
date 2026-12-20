@@ -1,4 +1,4 @@
-import { loadConfig } from '@job-portal/config';
+import { loadConfig, secretValues } from '@job-portal/config';
 import { createLogger } from '@job-portal/shared';
 import { composeApp } from './compose';
 import { smokeRefusal } from './smoke-guard';
@@ -14,7 +14,11 @@ if (refusal !== null) {
 }
 
 const config = { ...loadConfig(), notifications: null };
-const logger = createLogger({ level: config.logLevel, name: 'smoke' });
+const logger = createLogger({
+  level: config.logLevel,
+  name: 'smoke',
+  secrets: secretValues(config),
+});
 const app = await composeApp(config, logger);
 try {
   if (app.scheduled.length === 0)

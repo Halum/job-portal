@@ -36,7 +36,7 @@ export async function runMigrationsWithLock(
           migrationsSchema: 'drizzle',
           migrationsTable: `${name}_migrations`,
         });
-        logger?.info({ module: name }, 'migrations applied');
+        logger?.info({ event: 'migrate.applied', module: name }, 'migrations applied');
       }
     } finally {
       await sql`select pg_advisory_unlock(${LOCK_KEYS[0]}, ${LOCK_KEYS[1]})`;

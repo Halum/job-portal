@@ -1,0 +1,1 @@
+ALTER TABLE "matching"."scores" ADD COLUMN "facts" jsonb;

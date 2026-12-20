@@ -10,6 +10,7 @@ import { createWatchlist } from '@job-portal/boards';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { createDiscovery } from '@job-portal/discovery';
 import { createMatching } from '@job-portal/matching';
+import { assessmentFor } from '@job-portal/matching/testing';
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
 import { createPipeline } from '@job-portal/pipeline';
@@ -35,9 +36,9 @@ describe('fit scores over MCP', () => {
     model: 'vendor/model',
     complete: (prompt) => {
       if (fail) return Promise.reject(new AiError('rate_limit', 'slow down'));
-      const score = prompt.includes(strong) ? 88 : 41;
+      const score = prompt.includes(strong) ? 85 : 40;
       return Promise.resolve({
-        text: JSON.stringify({ score, reasons: ['fits'], redFlags: ['far'], languages: [] }),
+        text: JSON.stringify(assessmentFor(score, { reasons: ['fits'], redFlags: ['far'] })),
         model: 'vendor/model',
         inputTokens: 100,
         outputTokens: 20,
@@ -147,7 +148,7 @@ describe('fit scores over MCP', () => {
       expect.objectContaining({
         targetId,
         targetName: 'alpha',
-        score: 88,
+        score: 85,
         tagged: true,
         reasons: ['fits'],
         redFlags: ['far'],
@@ -157,7 +158,7 @@ describe('fit scores over MCP', () => {
     const weak = (await call('get_job', { jobId: weakId })).out as {
       job: { scores: { score: number; tagged: boolean }[] };
     };
-    expect(weak.job.scores[0]).toMatchObject({ score: 41, tagged: false });
+    expect(weak.job.scores[0]).toMatchObject({ score: 40, tagged: false });
   });
 
   it('list_jobs filters by minimum score per Target before paging', async () => {
@@ -168,7 +169,7 @@ describe('fit scores over MCP', () => {
     expect(await ids({ targetId, minScore: 90 })).toEqual([]);
     // Filters apply before the page: a page of one still holds the one Job that passes.
     expect(await ids({ targetId, minScore: 80, limit: 1 })).toEqual([strongId]);
-    // The tag follows the threshold now (60 for this Target): 88 is tagged, 41 is not.
+    // The tag follows the threshold now (60 for this Target): 85 is tagged, 40 is not.
     expect(await ids({ targetId, tagged: true })).toEqual([strongId]);
     expect(await ids({ targetId, tagged: false })).toEqual([weakId]);
     const lowered = await call('upsert_target', {
@@ -225,7 +226,7 @@ describe('fit scores over MCP', () => {
     const scored = (await call('get_job', { jobId: third })).out as {
       job: { scores: { score: number | null }[] };
     };
-    expect(scored.job.scores[0]?.score).toBe(88);
+    expect(scored.job.scores[0]?.score).toBe(85);
   });
 
   it('list_jobs applies the score filter before the page: a page of one holds the Job that passes even when it sorts last', async () => {

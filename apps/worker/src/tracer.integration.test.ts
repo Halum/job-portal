@@ -20,6 +20,7 @@ import {
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
 import { createMatching } from '@job-portal/matching';
+import { assessmentFor } from '@job-portal/matching/testing';
 import { createPipeline } from '@job-portal/pipeline';
 import { createReview } from '@job-portal/review';
 import { createLogger } from '@job-portal/shared';
@@ -54,14 +55,14 @@ const fakeOpenRouter = (() =>
       choices: [
         {
           message: {
-            content: JSON.stringify({
-              score: 85,
-              reasons: ['kitchen role'],
-              redFlags: [],
-              languages: [
-                { language: 'de', required: 'required', level: 'B1', phrase: 'Deutsch B1' },
-              ],
-            }),
+            content: JSON.stringify(
+              assessmentFor(85, {
+                reasons: ['kitchen role'],
+                languages: [
+                  { language: 'de', required: 'required', level: 'B1', phrase: 'Deutsch B1' },
+                ],
+              }),
+            ),
           },
         },
       ],
