@@ -28,8 +28,29 @@ export const EMPLOYMENT_TYPES = [
   'working_student',
   'internship',
   'contract',
+  'gig',
+  'talent_pool',
   'unknown',
 ] as const;
+/** The fixed role families a Job is classified into and a Target lists; other means no software engineering core. */
+export const ROLE_FAMILIES = [
+  'backend',
+  'fullstack',
+  'frontend',
+  'mobile',
+  'devops_platform',
+  'data_engineering',
+  'ai_ml',
+  'business_automation',
+  'solutions_engineering',
+  'test_qa',
+  'industrial_controls',
+  'embedded',
+  'robotics',
+  'security',
+  'other',
+] as const;
+export type RoleFamily = (typeof ROLE_FAMILIES)[number];
 export const WORK_MODES = ['remote', 'hybrid', 'onsite', 'unknown'] as const;
 export const IN_GERMANY = ['yes', 'no', 'unknown'] as const;
 

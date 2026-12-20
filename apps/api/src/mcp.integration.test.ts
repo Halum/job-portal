@@ -681,6 +681,50 @@ describe('MCP endpoint over real HTTP', () => {
       expect(defaults.defaults).toMatchObject({ radiusKm: 7, exclusionWords: ['Spam'] });
     });
 
+    it('takes role families, employment types and seniorities on Targets and Global defaults', async () => {
+      await call('update_global_defaults', {
+        criteria: { roleFamilies: ['backend', 'other'], employmentTypes: ['gig'] },
+      });
+      await call('upsert_target', {
+        name: 'facts target',
+        criteria: { roleFamilies: ['ai_ml'], seniorities: ['junior', 'mid'] },
+      });
+      const listed = (await call('list_targets', {})).structuredContent as { targets: TargetOut[] };
+      const target = listed.targets.find((t) => t.name === 'facts target');
+      expect(target?.criteria).toMatchObject({
+        roleFamilies: ['ai_ml'],
+        employmentTypes: null,
+        seniorities: ['junior', 'mid'],
+      });
+      expect(target?.resolved).toMatchObject({
+        roleFamilies: ['ai_ml'],
+        employmentTypes: ['gig'],
+        seniorities: ['junior', 'mid'],
+      });
+      const defaults = (await call('get_global_defaults', {})).structuredContent as {
+        defaults: Record<string, unknown>;
+      };
+      expect(defaults.defaults).toMatchObject({
+        roleFamilies: ['backend', 'other'],
+        employmentTypes: ['gig'],
+        seniorities: null,
+      });
+
+      for (const [name, args] of [
+        ['upsert_target', { name: 'facts target', criteria: { roleFamilies: ['cooking'] } }],
+        ['upsert_target', { name: 'facts target', criteria: { seniorities: ['unknown'] } }],
+        ['update_global_defaults', { criteria: { employmentTypes: ['gig', 'gig'] } }],
+      ] as const) {
+        const outcome = await call(name, args).catch((err: unknown) => err);
+        const failed = outcome instanceof Error || (outcome as { isError?: boolean }).isError;
+        expect(failed).toBe(true);
+      }
+      const again = (await call('list_targets', {})).structuredContent as { targets: TargetOut[] };
+      expect(again.targets.find((t) => t.name === 'facts target')?.criteria).toMatchObject({
+        roleFamilies: ['ai_ml'],
+      });
+    });
+
     it('refuses values the zero rules forbid with a tool error', async () => {
       for (const [name, args] of [
         ['upsert_target', { name: 'bad', criteria: { prerankTopN: 0 } }],

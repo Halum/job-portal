@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { EMPLOYMENT_TYPES, ROLE_FAMILIES, SENIORITIES, type RoleFamily } from './scoring';
 import { parseSearchUrl } from './search-url';
 
 export const MAX_WORDS = 50;
@@ -20,6 +21,20 @@ const searchUrls = z
   )
   .max(MAX_SEARCH_URLS)
   .nullable();
+
+/** A list of distinct values from one closed list, at most as long as that list; null inherits. */
+const closedList = <T extends string>(values: readonly T[], item: z.ZodType<T>) =>
+  z
+    .array(item)
+    .max(values.length)
+    .refine((list) => new Set(list).size === list.length, { error: 'Values must be distinct' })
+    .nullable();
+
+/** What a Target can list: every closed value except unknown, which only a Job's facts can carry. */
+export const TARGET_EMPLOYMENT_TYPES = EMPLOYMENT_TYPES.filter((t) => t !== 'unknown');
+export const TARGET_SENIORITIES = SENIORITIES.filter((s) => s !== 'unknown');
+export type TargetEmploymentType = (typeof TARGET_EMPLOYMENT_TYPES)[number];
+export type TargetSeniority = (typeof TARGET_SENIORITIES)[number];
 
 /**
  * The search criteria of Global defaults and of every Target. Every field is nullable: null means
@@ -43,6 +58,15 @@ export const criteriaSchema = z.object({
   alertThreshold: z.number().int().min(0).max(100).nullable(),
   /** What the user can speak, for the AI fit score, for example "de:A2". */
   languageAbility: words,
+  /** Role families the Target wants; unset means every family except other. */
+  roleFamilies: closedList(ROLE_FAMILIES, z.enum(ROLE_FAMILIES)),
+  /** Employment types the Target wants; unset means every type except talent_pool and gig. */
+  employmentTypes: closedList(
+    TARGET_EMPLOYMENT_TYPES,
+    z.enum(EMPLOYMENT_TYPES).exclude(['unknown']),
+  ),
+  /** Seniorities the Target prefers; unset means every level fits. */
+  seniorities: closedList(TARGET_SENIORITIES, z.enum(SENIORITIES).exclude(['unknown'])),
   /** Integer from 1 to 200. */
   prerankTopN: z.number().int().min(1).max(200).nullable(),
   /**
@@ -69,6 +93,9 @@ export const emptyCriteria = (): Criteria => ({
   salaryFloor: null,
   alertThreshold: null,
   languageAbility: null,
+  roleFamilies: null,
+  employmentTypes: null,
+  seniorities: null,
   prerankTopN: null,
   goneColdDays: null,
 });
@@ -91,18 +118,33 @@ const union = (a: string[] | null, b: string[] | null): string[] => {
   return [...seen.values()];
 };
 
-/** Criteria after resolution: exclusions are always lists, everything else may still be null. */
+/** Criteria after resolution: exclusions and the closed lists are always lists, everything else may still be null. */
 export type ResolvedCriteria = Omit<
   Criteria,
-  'exclusionWords' | 'blockedCompanies' | 'goneColdDays'
+  | 'exclusionWords'
+  | 'blockedCompanies'
+  | 'goneColdDays'
+  | 'roleFamilies'
+  | 'employmentTypes'
+  | 'seniorities'
 > & {
   exclusionWords: string[];
   blockedCompanies: string[];
+  roleFamilies: RoleFamily[];
+  employmentTypes: TargetEmploymentType[];
+  seniorities: TargetSeniority[];
 };
+
+/** Unset lists after inheritance (spec #53, decision 16). */
+const UNSET_ROLE_FAMILIES = ROLE_FAMILIES.filter((f) => f !== 'other');
+const UNSET_EMPLOYMENT_TYPES = TARGET_EMPLOYMENT_TYPES.filter(
+  (t) => t !== 'talent_pool' && t !== 'gig',
+);
 
 /**
  * Criteria resolution: a Target field that is set (not null) replaces the Global default, an unset
- * one falls back to it; exclusion words and blocked companies are the union of both.
+ * one falls back to it; exclusion words and blocked companies are the union of both. Role families,
+ * employment types and seniorities left unset on both get their unset lists.
  */
 export function resolveCriteria(globals: Criteria, target: Criteria): ResolvedCriteria {
   const pick = <K extends keyof Criteria>(key: K): Criteria[K] =>
@@ -117,6 +159,9 @@ export function resolveCriteria(globals: Criteria, target: Criteria): ResolvedCr
     alertThreshold: pick('alertThreshold'),
     languageAbility: pick('languageAbility'),
     prerankTopN: pick('prerankTopN'),
+    roleFamilies: pick('roleFamilies') ?? [...UNSET_ROLE_FAMILIES],
+    employmentTypes: pick('employmentTypes') ?? [...UNSET_EMPLOYMENT_TYPES],
+    seniorities: pick('seniorities') ?? [...TARGET_SENIORITIES],
     exclusionWords: union(globals.exclusionWords, target.exclusionWords),
     blockedCompanies: union(globals.blockedCompanies, target.blockedCompanies),
   };
