@@ -1,0 +1,24 @@
+{
+  "name": "@job-portal/pipeline",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "db:generate": "drizzle-kit generate"
+  },
+  "dependencies": {
+    "@job-portal/db": "workspace:*",
+    "@job-portal/discovery": "workspace:*",
+    "@job-portal/shared": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "zod": "4.6.7",
+    "@job-portal/matching": "workspace:*",
+    "@job-portal/notifications": "workspace:*"
+  },
+  "devDependencies": {
+    "drizzle-kit": "0.31.11"
+  }
+}

@@ -1,0 +1,24 @@
+# Production. Postgres and Redis are existing servers, reached by DATABASE_URL and REDIS_URL from .env.
+# The project name is explicit: another app on the same Docker host has its own project, and the two must never mix.
+name: job-hunter
+
+x-app: &app
+  image: job-hunter:latest
+  build: .
+  env_file: .env
+  restart: unless-stopped
+
+services:
+  api:
+    <<: *app
+    environment:
+      HOST: 0.0.0.0
+      PORT: '3000'
+    # No default on purpose: a missing BIND_ADDRESS fails here instead of publishing on every interface.
+    ports: ['${BIND_ADDRESS:?set BIND_ADDRESS in .env}:3200:3000']
+
+  # Starts only with `--profile worker` or COMPOSE_PROFILES=worker in .env.
+  worker:
+    <<: *app
+    command: ['node', '--import', 'tsx', 'apps/worker/src/main.ts']
+    profiles: [worker]

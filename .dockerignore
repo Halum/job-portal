@@ -1,0 +1,15 @@
+# Secrets, history and local state never enter the image.
+**/.env*
+.git
+.worktrees
+**/node_modules
+**/coverage
+**/dist
+**/.DS_Store
+# Not needed at runtime.
+.github
+.husky
+docs
+skills
+*.md
+**/*.test.ts

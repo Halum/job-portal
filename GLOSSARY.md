@@ -1,0 +1,80 @@
+# Glossary
+
+Terms name things in code, database, tests and issues. Source of truth: the spec in GitHub issue #3.
+
+- **Source**: a place postings come from (bundesagentur, bambase, greenhouse, lever, ashby, jsearch, linkedin, indeed, manual), implemented as one module behind the Source interface.
+- **Publisher**: the site a Posting was listed on, as JSearch names it (for example LinkedIn, Indeed or a company site), or LinkedIn or Indeed for a Posting found through that site's dedicated API; stored on the Posting, null for every other Source.
+- **Slot**: one API (jsearch, linkedin, indeed) and one key position, the unit the JSearch Source rotates over. Each API has its own quota per key.
+- **Pool**: the slots one search rotates over, by its publisher: linkedin (JSearch and LinkedIn slots), indeed (JSearch and Indeed slots), any other publisher or none (JSearch slots only).
+- **Request log**: one row per request the JSearch Source sent (time, API, key position, publisher, query, HTTP status or fixed failure reason, jobs returned, never the key), table `discovery.request_log`. The next slot of each pool is read from it.
+- **Posting**: one raw listing from one Source, identified by source id plus the Source's own posting id.
+- **Job**: the deduplicated thing the user tracks, made of one or more Postings.
+- **Rule merge**: automatic attachment of a Posting to an existing Job when its company key or URL key matches exactly one Job.
+- **AI merge**: a merge proposed by the AI check for a near match or a merge conflict, stored as an ai_merge Review item and applied only once confirmed. Confirming folds the newer Job into the older one (the folded Job is hidden, keeps its keys as aliases and points at the Job it went into through `merged_into`).
+- **Split**: moving Postings out of a Job into a new Job, which records a Never-merge pair.
+- **Board directory**: the shared list of ATS company boards (Greenhouse, Lever, Ashby), with a mark for boards that have posted in Germany or remote EU.
+- **Watchlist**: the user's own list of boards that narrows which directory boards are fetched.
+- **Target**: a named set of search criteria (keywords, locations, salary floor and so on) that Jobs are scored against.
+- **Global defaults**: the criteria every Target falls back to when it leaves a field unset.
+- **Criteria resolution**: how a Target field, when set, replaces the Global default, while exclusion words and blocked companies are the union of both.
+- **Hard filter**: a per-Target pass or fail check (radius, remote preference) applied before scoring.
+- **Candidate**: a Job that passed a Target's hard filters and prerank in a Run (table `matching.candidates`); the AI scoring ticket tags Jobs on top of it.
+- **Prerank**: the keyword score per Target that keeps only the top prerank_top_n Postings for the AI.
+- **Fit score**: the AI's 0 to 100 rating of a Job against one Target, with reasons and red flags.
+- **AI runner**: the one interface for calling an AI, with an OpenRouter and a `claude -p` implementation.
+- **AI call log**: one row per AI call (runner, model, feature, tokens, cost where reported, duration, outcome, error class), table `ai.calls`; its totals show in `get_run_history`.
+- **Tag**: a Job scored at or above the alert threshold its Target uses now; derived from the stored score on every read, never stored.
+- **Language requirement**: what a posting demands of the applicant's language (language, CEFR level, required or not), extracted by the AI and judged in code against the Target's language ability.
+- **Pipeline**: the worker module that owns Runs: it schedules and executes them, from fetching a Source to scoring Jobs.
+- **Run**: one execution of the Pipeline for one Source, with its counts and errors.
+- **Digest**: the notification message listing Jobs that newly gained a Target tag in a Run.
+- **Review item**: a question the system cannot settle alone (ai_merge, ai_fit_rejection, mail_match) that waits for the user's decision.
+- **Failure type**: a key naming one thing that can fail (a source, a board, an AI runner and error class, the webhook, `gmail_token`); an alert goes out once when it starts failing and once when it recovers.
+- **Tag override**: a stored mark that tags a Job for a Target whatever its score, written when the user disagrees with an AI fit rejection.
+- **Survived**: a Review item the user confirmed, meaning the AI's call held up.
+- **AI fit rejection**: a Review item raised when a Job's fit score for a Target lands below the threshold; disagreeing with it tags the Job with that Target (a tag override).
+- **Discovery state**: where a Job stands before applying: New, Shortlisted, Dismissed or Expired.
+- **Application status**: where an application stands: Applied, Screening, Interview, Offer, Accepted, Declined, Rejected, Withdrawn or Gone cold.
+- **Furthest stage**: the highest of Applied, Screening, Interview, Offer, Accepted a Job has reached; it only moves forward except by undo.
+- **Timeline event**: one recorded state change (from, to, actor, evidence, time), the only write path for any state change.
+- **Gone cold**: the status the daily check gives an Applied, Screening, Interview or Offer application whose last Timeline event (any actor, notes not counted) is N or more calendar days old in the user's timezone. N is the Global default `goneColdDays`; null disables the check.
+- **Reply candidate**: a Job that an incoming Gmail mail may belong to, narrowed in code by sender domain, company name or ATS sender (not Matching's Candidate); `strong` only when the sender's domain is, or sits under, the domain of a posting host that is the company's own (named after the company, never a job board or ATS).
+- **Unmatched mail**: a job-like Gmail mail that matched no Job (or whose answer was unusable), stored and listed by `list_unmatched_mails` so nothing is dropped silently.
+- **mail_match**: the Review item for a Gmail mail the AI could not place with confidence; confirming applies the mail to the Job the AI picked, or to the `jobId` the user names among the item's possible Jobs; disagreeing records only the decision.
+- **Processed-mail ledger**: the record of Gmail message ids already handled, keyed by user id and message id, so a mail is never applied twice.
+- **Merge check**: a stored answer "not the same job" for a pair of Jobs, so the AI is not asked about that pair again.
+- **Fold**: what a confirmed AI merge does to the Job that does not survive: its Postings move to the surviving Job (the one with an application, else the older), and its row stays hidden with `merged_into`, keeping its keys as aliases.
+- **Never-merge pair**: a recorded (Posting, Job) pair that rule and AI merges must skip, created by a Split.
+- **Manual job**: a Job the user adds by hand (add_job) as a Posting with source `manual`, which still goes through dedupe.
+- **Board URL resolver**: `resolveBoardUrl`, the pure first step of add_board: it recognises a Greenhouse, Lever or Ashby careers URL (https, exact host, no credentials) and extracts the ATS, the board id and Lever's EU host, or returns null. Verifying the board with one fetch and adding it to the directory and Watchlist are the later steps of add_board.
+
+- **Master resume**: the one resume file the user uploads that holds everything they want to share.
+- **Master document**: the file currently registered as the Master resume or the Master cover letter (`register_master_document`); older uploads of that kind are kept but no longer current.
+- **Photo**: the optional PNG or JPEG file for the user's contact details, uploaded like a Master document but never one.
+- **Master cover letter**: the one cover letter file the user uploads that shows how they write letters.
+- **Career bank**: the user's global resume and cover letter material, broken into Work experiences, Experience points, Resume entries, the Cover letter outline, Cover letter paragraphs, the Cover letter guide, Section notes, Interests, Projects, Profile statements, References, the Writing style profile and contact details.
+- **Work experience**: one role at one organisation, with its dates and place.
+- **Experience point**: one achievement line inside a Work experience or a Project, labelled with the skills it shows.
+- **Resume entry**: one education, skill, language or certificate item in the Career bank.
+- **Skill level**: Advanced or Intermediate, on a skill Resume entry.
+- **Skill category**: the heading a skill is listed under.
+- **On request**: an item used only when the posting asks for it.
+- **Usage rule**: the user's instruction for one Career bank item (for example "use for backend and cloud applications").
+- **Bank tag**: a typed label on a Career bank item, written type:value (for example group:tech), never the job Tag.
+- **Cover letter outline**: the user's own cover letter sections, in their order.
+- **Outline section**: one named section of the Cover letter outline (code and database name for it); a Cover letter paragraph belongs to one.
+- **Interest**: one interest line for the resume.
+- **Project**: one personal or study project, with its dates, link and its own Experience points.
+- **Profile statement**: one line of raw material for the profile summary at the top of a resume.
+- **Reference**: one person who can be contacted about the user's work.
+- **Cover letter paragraph**: one paragraph for a section of the Cover letter outline, labelled with its themes and skills, with an optional title and a mark for the section's default paragraph.
+- **Cover letter guide**: the user's rules for writing letters (golden rules, format defaults, templates), one item per guide section.
+- **Section note**: the user's instructions for one whole bank section ("how to use this section"), one per section.
+- **Bank page**: the read-only page that shows the Career bank, one tab per bank section.
+- **Writing style profile**: how the user writes: tone, sentence length, words used and avoided, salutation and sign-off.
+- **Target career bank**: one Target's view of the Career bank: everything inherited, changed only by Career bank overrides.
+- **Career bank override**: a change one Target makes to its Target career bank: hide an item, replace it, or add a Target-only item.
+- **Career bank revision**: one recorded change to a Career bank item, with old text, new text and reason; a delete is a revision that hides the item.
+- **Requirement gap**: something a posting asks for that no Experience point covers.
+- **Enrichment question**: a question asked while preparing an application to close a Requirement gap; a confirmed answer goes into the Career bank.
+- **Application packet**: one prepared version of the tailored resume and cover letter for one Job, with the Target, the items used, the Requirement gaps and the PDFs.

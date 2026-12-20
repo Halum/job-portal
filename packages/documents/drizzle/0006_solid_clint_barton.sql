@@ -1,0 +1,4 @@
+ALTER TABLE "documents"."career_items" DROP CONSTRAINT "career_items_kind";--> statement-breakpoint
+ALTER TABLE "documents"."career_revisions" DROP CONSTRAINT "career_revisions_item_kind";--> statement-breakpoint
+ALTER TABLE "documents"."career_items" ADD CONSTRAINT "career_items_kind" CHECK ("documents"."career_items"."kind" in ('work_experience', 'experience_point', 'resume_entry', 'outline_section', 'cover_letter_paragraph', 'writing_style', 'contact', 'interest', 'project', 'letter_guide'));--> statement-breakpoint
+ALTER TABLE "documents"."career_revisions" ADD CONSTRAINT "career_revisions_item_kind" CHECK ("documents"."career_revisions"."item_kind" in ('work_experience', 'experience_point', 'resume_entry', 'outline_section', 'cover_letter_paragraph', 'writing_style', 'contact', 'interest', 'project', 'letter_guide', 'override'));

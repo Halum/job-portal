@@ -1,0 +1,34 @@
+{
+  "name": "@job-portal/worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@job-portal/accounts": "workspace:*",
+    "@job-portal/ai": "workspace:*",
+    "@job-portal/boards": "workspace:*",
+    "@job-portal/config": "workspace:*",
+    "@job-portal/db": "workspace:*",
+    "@job-portal/discovery": "workspace:*",
+    "@job-portal/documents": "workspace:*",
+    "@job-portal/mail": "workspace:*",
+    "@job-portal/matching": "workspace:*",
+    "@job-portal/migrations": "workspace:*",
+    "@job-portal/notifications": "workspace:*",
+    "@job-portal/pipeline": "workspace:*",
+    "@job-portal/review": "workspace:*",
+    "@job-portal/shared": "workspace:*",
+    "@job-portal/tracker": "workspace:*",
+    "bullmq": "6.7.10",
+    "ioredis": "5.11.1"
+  },
+  "devDependencies": {
+    "@job-portal/api": "workspace:*",
+    "@modelcontextprotocol/sdk": "1.32.2"
+  },
+  "scripts": {
+    "smoke": "tsx --env-file-if-exists=.env src/smoke.ts",
+    "boards:import": "tsx --env-file-if-exists=.env src/boards.ts import",
+    "boards:mark": "tsx --env-file-if-exists=.env src/boards.ts mark"
+  }
+}
