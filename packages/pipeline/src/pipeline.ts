@@ -1,7 +1,7 @@
 import { and, desc, eq, lt, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '@job-portal/db';
 import { emptyAiMergeResult, type AiMerge, type Discovery } from '@job-portal/discovery';
-import { emptyClassifyResult, emptyScoreResult, type Matching } from '@job-portal/matching';
+import { emptyClassifyResult, type Matching } from '@job-portal/matching';
 import type { Notifications } from '@job-portal/notifications';
 import { errorMessage, withLogContext, type Logger } from '@job-portal/shared';
 import { runs, type RunStatus } from './schema';
@@ -12,16 +12,18 @@ export interface Run {
   status: RunStatus;
   fetched: number;
   newPostings: number;
+  /** Job and Target pairs that became candidates in this run (matching and job_facts steps together). */
   prerankPassed: number;
+  /** Of those, the pairs that got a fit score (computed in code). */
   scored: number;
   tagged: number;
   /** Jobs classified into Job facts in this run. */
   classified: number;
-  /** Review items raised in this run for scores below the threshold. */
+  /** ai_fit_rejection Review items raised in this run for scores below the threshold. */
   aiRejections: number;
   /** ai_merge Review items raised in this run for pairs of Jobs the AI judged to be one job. */
   aiMergeItems: number;
-  /** AI calls of this run: classification, scoring and merge checks together. */
+  /** AI calls of this run: classification and merge checks together. */
   aiCalls: number;
   /** null when no call reported a cost. */
   aiCostUsd: number | null;
@@ -79,18 +81,13 @@ export interface PipelineOptions {
    */
   aiMerge?: Pick<AiMerge, 'run'>;
   /**
-   * Runs after Matching, over every unscored candidate of the user, not only this run's Jobs, so a pair
-   * whose AI call failed is retried by the next run of any source. A failed call is an error line.
-   */
-  scoring?: Pick<Matching, 'score'>;
-  /**
-   * Runs after the merge check and before scoring: classifies every unclassified Job of the user into Job
-   * facts, not only this run's Jobs, so a Job whose call failed is retried by the next run of any source.
-   * A failed call is an error line.
+   * Runs after the merge check: classifies every unclassified Job of the user into Job facts, not only this
+   * run's Jobs, so a Job whose call failed is retried by the next run of any source, then matches and scores the
+   * Jobs it classified. A failed call is an error line.
    */
   jobFacts?: Pick<Matching, 'classify'>;
   /**
-   * Runs last, after scoring: sends the digest and the failure alerts. A crash there is an error line, never
+   * Runs last, after classification: sends the digest and the failure alerts. A crash there is an error line, never
    * a failed run (a webhook that is down is not a crash: Notifications keeps the messages).
    */
   notifications?: Pick<Notifications, 'afterRun'>;
@@ -107,7 +104,7 @@ const DEFAULT_STALE_AFTER_MS = 60 * 60 * 1000;
 
 const BOARD_LINE = /^(\S+) board (.+?): /;
 // "on <runner>" names the runner of the failed attempt (the primary or the backup); older lines name none.
-const AI_LINE = /^(?:fit score|job facts|AI merge check) failed \((\w+)\)(?: on (\w+))? for /;
+const AI_LINE = /^(?:job facts|AI merge check) failed \((\w+)\)(?: on (\w+))? for /;
 
 /**
  * The failure types one finished run shows, from the stable error lines Discovery (a failing board) and
@@ -134,7 +131,7 @@ function observeFailures(
 }
 
 /**
- * ponytail: stages are Discovery (fetch and store), Matching, scoring and Notifications; Review is
+ * ponytail: stages are Discovery (fetch and store), Matching, the AI merge check, Job facts and Notifications; Review is
  * not a stage (Matching raises its items). Any number of workers may share one database: the unique index
  * allows one running run per source, and only runs older than the time bound are ever failed as lost.
  */
@@ -145,7 +142,6 @@ export function createPipeline(
     staleAfterMs = DEFAULT_STALE_AFTER_MS,
     matching,
     aiMerge,
-    scoring,
     jobFacts,
     notifications,
     aiRunnerName = 'ai',
@@ -263,16 +259,14 @@ export function createPipeline(
           errorCount: r.errors.length,
         }),
       );
-      let prerankPassed = 0;
+      let matched = { candidates: 0, scored: 0, tagged: 0 };
       if (matching) {
         try {
-          prerankPassed = (
-            await step(
-              'matching',
-              () => matching.run(userId, jobIds),
-              (r) => ({ ...r }),
-            )
-          ).prerankPassed;
+          matched = await step(
+            'matching',
+            () => matching.run(userId, jobIds),
+            (r) => ({ ...r }),
+          );
         } catch (err) {
           errors.push(`matching failed: ${errorMessage(err)}`);
         }
@@ -295,38 +289,25 @@ export function createPipeline(
           errors.push(`job facts failed: ${errorMessage(err)}`);
         }
       }
-      let ai = emptyScoreResult();
-      if (scoring) {
-        try {
-          ai = await step('scoring', () => scoring.score(userId), withErrorCount);
-          errors.push(...ai.errors);
-        } catch (err) {
-          errors.push(`scoring failed: ${errorMessage(err)}`);
-        }
-      }
-      const seen = observeFailures(
-        sourceId,
-        errors,
-        ai.calls + merge.calls + facts.calls,
-        aiRunnerName,
-      );
+      const seen = observeFailures(sourceId, errors, merge.calls + facts.calls, aiRunnerName);
       errors.push(...(await notify(seen.failing, seen.checked)));
       return await finish({
         status: errors.length > 0 ? 'completed_with_errors' : 'completed',
         fetched,
         newPostings,
-        prerankPassed,
-        scored: ai.scored,
-        tagged: ai.tagged,
+        // The column keeps its name for the dashboard; it counts the pairs that became candidates.
+        prerankPassed: matched.candidates + facts.candidates,
+        scored: matched.scored + facts.scored,
+        tagged: matched.tagged + facts.tagged,
         classified: facts.classified,
-        aiRejections: ai.rejections,
+        aiRejections: facts.rejections,
         aiMergeItems: merge.items,
-        aiCalls: ai.calls + merge.calls + facts.calls,
+        aiCalls: merge.calls + facts.calls,
         // null stays null (unknown) until some call reported a cost; 0 is a real cost.
         aiCostUsd:
-          ai.costUsd === null && merge.costUsd === null && facts.costUsd === null
+          merge.costUsd === null && facts.costUsd === null
             ? null
-            : (ai.costUsd ?? 0) + (merge.costUsd ?? 0) + (facts.costUsd ?? 0),
+            : (merge.costUsd ?? 0) + (facts.costUsd ?? 0),
         errors,
       });
     } catch (err) {

@@ -3,13 +3,13 @@ import { emptyCriteria, resolveCriteria, type Criteria } from './criteria';
 import {
   hardFilter,
   matchTarget,
-  prerank,
-  prerankScore,
   type Drop,
   type DROP_REASONS,
   type MatchableJob,
 } from './filters';
+import type { JobFacts } from './job-facts';
 import { createPlaceTable } from './places';
+import { factsFor } from './testing';
 
 const places = createPlaceTable(
   [
@@ -113,41 +113,6 @@ describe('hardFilter', () => {
   });
 });
 
-describe('prerankScore and prerank', () => {
-  it('counts a title hit 3, a hit elsewhere in the payload 1, each keyword once', () => {
-    const j = job({
-      title: 'Alpha in Vollzeit',
-      raw: { beruf: { name: 'Küchenhilfe' }, tags: ['Gamma'] },
-    });
-    expect(prerankScore(j, ['alpha'])).toBe(3);
-    expect(prerankScore(j, ['gamma'])).toBe(1);
-    expect(prerankScore(j, ['alpha', 'gamma', 'KOCH', 'nichts'])).toBe(4);
-    expect(prerankScore(j, [])).toBe(0);
-    expect(prerankScore(j, ['  '])).toBe(0);
-  });
-
-  const scored = (id: string, score: number, day: number) => ({
-    job: job({ id, recency: new Date(2026, 0, day) }),
-    score,
-  });
-
-  it('keeps the top N by score, newest first on a tie, and drops zero scores when keywords exist', () => {
-    const items = [scored('a', 3, 1), scored('b', 3, 5), scored('c', 1, 9), scored('d', 0, 9)];
-    expect(prerank(items, 2, true).map((s) => s.job.id)).toEqual(['b', 'a']);
-    expect(prerank(items, 10, true).map((s) => s.job.id)).toEqual(['b', 'a', 'c']);
-  });
-
-  it('without keywords everything ties and the newest N pass', () => {
-    const items = [scored('a', 0, 1), scored('b', 0, 5), scored('c', 0, 9)];
-    expect(prerank(items, 2, false).map((s) => s.job.id)).toEqual(['c', 'b']);
-  });
-
-  it('breaks a full tie by id so the result is stable', () => {
-    const items = [scored('b', 1, 1), scored('a', 1, 1)];
-    expect(prerank(items, 5, true).map((s) => s.job.id)).toEqual(['a', 'b']);
-  });
-});
-
 describe('hardFilter word matching', () => {
   it('matches exclusion words and blocked companies as whole words, not substrings', () => {
     const kitchen = job({ title: 'Kitchen Assistant', company: 'Sapphire Foods' });
@@ -199,11 +164,31 @@ describe('hardFilter remote detection', () => {
   });
 });
 
+const stored = (over: Partial<JobFacts> = {}): JobFacts => ({
+  ...factsFor(),
+  postingLanguage: 'en',
+  germanImplied: false,
+  ...over,
+});
+
 describe('matchTarget drop reasons', () => {
   const ids = (r: ReturnType<typeof matchTarget>) => ({
     passed: r.passed.map((p) => p.job.id).sort(),
     dropped: Object.fromEntries(r.dropped.map((d) => [d.job.id, d.drop])),
   });
+  /** Every Job classified with the default facts unless a Job's own are given. */
+  const run = (
+    jobs: MatchableJob[],
+    c: ReturnType<typeof crit>,
+    own: Record<string, JobFacts | null> = {},
+  ) => {
+    const facts = new Map<string, JobFacts>();
+    for (const j of jobs) {
+      const f = j.id in own ? own[j.id] : stored();
+      if (f) facts.set(j.id, f);
+    }
+    return matchTarget(jobs, c, places, facts);
+  };
 
   it('names the first hard filter that dropped each job, in the order they apply', () => {
     const c = crit({
@@ -213,7 +198,7 @@ describe('matchTarget drop reasons', () => {
       locations: ['Berlin', 'Köln'],
       radiusKm: 30,
     });
-    const r = matchTarget(
+    const r = run(
       [
         job({ id: 'excluded', title: 'Spam Helfer', company: 'Acme GmbH' }),
         job({ id: 'blocked', company: 'Acme GmbH' }),
@@ -223,8 +208,8 @@ describe('matchTarget drop reasons', () => {
         job({ id: 'near', location: 'Köln' }),
       ],
       c,
-      places,
-      10,
+      // Hard filters come first: a Job without facts is still dropped by them.
+      { excluded: null },
     );
     expect(ids(r)).toEqual({
       passed: ['near', 'unknown'],
@@ -238,44 +223,107 @@ describe('matchTarget drop reasons', () => {
     expect(r.passed.find((p) => p.job.id === 'unknown')?.unknownLocation).toBe(true);
   });
 
-  it('drops a job with no keyword hit, then cuts the rest at the top N with the score', () => {
-    const c = crit({ keywords: ['alpha', 'koch'] });
-    const r = matchTarget(
+  it('a Job that passed the hard filters but has no facts yet is awaiting_facts', () => {
+    const r = run([job({ id: 'waiting' })], crit({}), { waiting: null });
+    expect(ids(r)).toEqual({
+      passed: [],
+      dropped: { waiting: { reason: 'awaiting_facts', detail: null } },
+    });
+  });
+
+  it('then drops by the facts: not in Germany, employment type, role family, language, in that order', () => {
+    const c = crit({
+      roleFamilies: ['backend'],
+      employmentTypes: ['full_time'],
+      languageAbility: ['de:B1', 'en:C1'],
+    });
+    const r = run(
       [
-        job({ id: 'none', title: 'Beta' }),
-        job({ id: 'both', title: 'Alpha Koch' }),
-        job({ id: 'title', title: 'Alpha' }),
-        job({ id: 'raw', title: 'Gamma', raw: { text: 'koch gesucht' } }),
+        job({ id: 'abroad' }),
+        job({ id: 'parttime' }),
+        job({ id: 'frontend' }),
+        job({ id: 'german' }),
+        job({ id: 'fits' }),
       ],
       c,
-      places,
-      2,
+      {
+        abroad: stored({ inGermany: 'no', employmentType: 'part_time' }),
+        parttime: stored({ employmentType: 'part_time', primaryFamily: 'frontend' }),
+        frontend: stored({ primaryFamily: 'frontend', secondaryFamilies: ['mobile'] }),
+        german: stored({
+          languages: [{ language: 'de', required: 'required', level: 'C1', phrase: null }],
+        }),
+        fits: stored({ inGermany: 'unknown' }),
+      },
     );
     expect(ids(r)).toEqual({
-      passed: ['both', 'title'].sort(),
+      passed: ['fits'],
       dropped: {
-        none: { reason: 'no_keyword_match', detail: null },
-        raw: { reason: 'below_top_n', detail: { prerankScore: 1, cutoffScore: 3, topN: 2 } },
+        abroad: { reason: 'not_in_germany', detail: null },
+        parttime: { reason: 'employment_type', detail: { employmentType: 'part_time' } },
+        frontend: {
+          reason: 'role_family',
+          detail: { primaryFamily: 'frontend', secondaryFamilies: ['mobile'] },
+        },
+        german: { reason: 'language', detail: { unmet: ['de:C1'] } },
       },
     });
   });
 
-  it('without keywords nothing is a keyword miss: the oldest past the top N are cut', () => {
-    const r = matchTarget(
-      [
-        job({ id: 'old', title: 'Beta', recency: new Date('2025-01-01') }),
-        job({ id: 'new', title: 'Beta', recency: new Date('2026-06-01') }),
-      ],
-      crit({}),
-      places,
-      1,
-    );
-    expect(ids(r)).toEqual({
-      passed: ['new'],
+  it('an unknown employment type passes; talent_pool and gig pass only when listed', () => {
+    const jobs = [job({ id: 'unknown' }), job({ id: 'pool' }), job({ id: 'gig' })];
+    const own = {
+      unknown: stored({ employmentType: 'unknown' }),
+      pool: stored({ employmentType: 'talent_pool' }),
+      gig: stored({ employmentType: 'gig' }),
+    };
+    expect(ids(run(jobs, crit({}), own))).toEqual({
+      passed: ['unknown'],
       dropped: {
-        old: { reason: 'below_top_n', detail: { prerankScore: 0, cutoffScore: 0, topN: 1 } },
+        pool: { reason: 'employment_type', detail: { employmentType: 'talent_pool' } },
+        gig: { reason: 'employment_type', detail: { employmentType: 'gig' } },
       },
     });
+    expect(ids(run(jobs, crit({ employmentTypes: ['gig', 'talent_pool'] }), own)).passed).toEqual([
+      'gig',
+      'pool',
+      'unknown',
+    ]);
+  });
+
+  it('a secondary family in the list is enough; other passes only when listed', () => {
+    const jobs = [job({ id: 'mixed' }), job({ id: 'other' })];
+    const own = {
+      mixed: stored({ primaryFamily: 'devops_platform', secondaryFamilies: ['ai_ml'] }),
+      other: stored({ primaryFamily: 'other' }),
+    };
+    expect(ids(run(jobs, crit({ roleFamilies: ['ai_ml'] }), own)).passed).toEqual(['mixed']);
+    // Unset role families mean every family but other.
+    expect(ids(run(jobs, crit({}), own))).toEqual({
+      passed: ['mixed'],
+      dropped: {
+        other: {
+          reason: 'role_family',
+          detail: { primaryFamily: 'other', secondaryFamilies: [] },
+        },
+      },
+    });
+    expect(ids(run(jobs, crit({ roleFamilies: ['other'] }), own)).passed).toEqual(['other']);
+  });
+
+  it('a German posting naming no German needs B2; no language ability means no language check', () => {
+    const own = { implied: stored({ postingLanguage: 'de', germanImplied: true }) };
+    const jobs = [job({ id: 'implied' })];
+    expect(ids(run(jobs, crit({ languageAbility: ['de:A2'] }), own)).dropped).toEqual({
+      implied: { reason: 'language', detail: { unmet: ['de:B2'] } },
+    });
+    expect(ids(run(jobs, crit({ languageAbility: ['de:B2'] }), own)).passed).toEqual(['implied']);
+    expect(ids(run(jobs, crit({}), own)).passed).toEqual(['implied']);
+  });
+
+  it('gives every candidate its fit score', () => {
+    const r = run([job({ id: 'a' })], crit({}));
+    expect(r.passed[0]?.score).toBe(100);
   });
 });
 

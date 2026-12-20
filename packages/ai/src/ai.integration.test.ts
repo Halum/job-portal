@@ -44,11 +44,11 @@ describe('AI call log against real Postgres', () => {
     const log = createAiLog(handle.db);
     const ai = createAi(log, runner);
     next = () => Promise.resolve(ok());
-    const out = await ai.run(USER, 'fit_score', 'prompt', parse);
+    const out = await ai.run(USER, 'job_facts', 'prompt', parse);
     expect(out).toMatchObject({ value: { n: 1 }, costUsd: 0.5 });
     next = () => Promise.resolve(ok({ costUsd: null, inputTokens: null, outputTokens: null }));
-    await ai.run(USER, 'fit_score', 'prompt', parse);
-    await ai.run(OTHER, 'fit_score', 'prompt', parse);
+    await ai.run(USER, 'job_facts', 'prompt', parse);
+    await ai.run(OTHER, 'job_facts', 'prompt', parse);
     expect(await log.totals(USER)).toEqual({
       calls: 2,
       failures: 0,
@@ -60,7 +60,7 @@ describe('AI call log against real Postgres', () => {
       expect.objectContaining({
         runner: 'openrouter',
         model: 'm1',
-        feature: 'fit_score',
+        feature: 'job_facts',
         outcome: 'ok',
         errorClass: null,
         costUsd: null,
@@ -75,7 +75,7 @@ describe('AI call log against real Postgres', () => {
     const ai = createAi(log, runner);
     const before = await log.totals(USER);
     next = () => Promise.reject(new AiError('rate_limit', 'slow down'));
-    await expect(ai.run(USER, 'fit_score', 'p', parse)).rejects.toMatchObject({
+    await expect(ai.run(USER, 'job_facts', 'p', parse)).rejects.toMatchObject({
       errorClass: 'rate_limit',
     });
     const [row] = await log.recent(USER, 1);
@@ -89,7 +89,7 @@ describe('AI call log against real Postgres', () => {
     const log = createAiLog(handle.db);
     const ai = createAi(log, runner);
     next = () => Promise.resolve(ok({ text: 'not json', costUsd: 0.25 }));
-    await expect(ai.run(USER, 'fit_score', 'p', parse)).rejects.toMatchObject({
+    await expect(ai.run(USER, 'job_facts', 'p', parse)).rejects.toMatchObject({
       errorClass: 'bad_output',
     });
     expect((await log.recent(USER, 1))[0]).toMatchObject({
@@ -113,13 +113,13 @@ describe('AI call log against real Postgres', () => {
       },
     };
     const log = createAiLog(handle.db);
-    const ai = createAi(log, perModel, { fit_score: 'm-fit' });
-    await ai.run(USER, 'fit_score', 'p', parse);
-    expect((await log.recent(USER, 1))[0]).toMatchObject({ feature: 'fit_score', model: 'm-fit' });
+    const ai = createAi(log, perModel, { job_facts: 'm-fit' });
+    await ai.run(USER, 'job_facts', 'p', parse);
+    expect((await log.recent(USER, 1))[0]).toMatchObject({ feature: 'job_facts', model: 'm-fit' });
     await ai.run(USER, 'mail_classify', 'p', parse);
     expect((await log.recent(USER, 1))[0]).toMatchObject({ feature: 'mail_classify', model: 'm0' });
     fail = true;
-    await expect(ai.run(USER, 'fit_score', 'p', parse)).rejects.toBeInstanceOf(AiError);
+    await expect(ai.run(USER, 'job_facts', 'p', parse)).rejects.toBeInstanceOf(AiError);
     expect((await log.recent(USER, 1))[0]).toMatchObject({ outcome: 'error', model: 'm-fit' });
     expect(asked).toEqual(['m-fit', undefined, 'm-fit']);
   });

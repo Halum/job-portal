@@ -3,7 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import type { Ai } from '@job-portal/ai';
 import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
-import { assessmentFor } from './testing';
+import { factsFor } from './testing';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -22,16 +22,23 @@ describe('new tags against real Postgres', () => {
   let handle: DbHandle;
   let matching: Matching;
   let targetId: string;
-  const scores = new Map<string, number>([
-    [J(1), 85],
-    [J(2), 50],
+  // J1 scores 85 (Germany unknown), J2 65 (only a secondary family, Germany unknown) for a backend Target.
+  const facts = new Map([
+    [1, factsFor({ inGermany: 'unknown', reasons: ['reason 1'] })],
+    [
+      2,
+      factsFor({
+        primaryFamily: 'devops_platform',
+        secondaryFamilies: ['backend'],
+        inGermany: 'unknown',
+        reasons: ['reason 2'],
+      }),
+    ],
   ]);
   const ai: Ai = {
     run: (_user, _feature, prompt, parse) => {
       const n = [1, 2].find((i) => prompt.includes(`Alpha role ${String(i)}`)) ?? 1;
-      const text = JSON.stringify(
-        assessmentFor(scores.get(J(n)) ?? 0, { reasons: [`reason ${String(n)}`] }),
-      );
+      const text = JSON.stringify(facts.get(n));
       return Promise.resolve({
         value: parse(text),
         model: 'vendor/model',
@@ -53,7 +60,7 @@ describe('new tags against real Postgres', () => {
       defaultAlertThreshold: 70,
     });
     targetId = (
-      await matching.upsertTarget(USER, { name: 'alpha', criteria: { keywords: ['alpha'] } })
+      await matching.upsertTarget(USER, { name: 'alpha', criteria: { roleFamilies: ['backend'] } })
     ).id;
   });
   afterAll(async () => {
@@ -63,7 +70,7 @@ describe('new tags against real Postgres', () => {
 
   it('lists the pairs scored since the instant that are tagged now, with score and reasons', async () => {
     const before = new Date(Date.now() - 60_000);
-    await matching.score(USER);
+    await matching.classify(USER);
     expect(await matching.listNewTags(USER, before)).toEqual([
       {
         jobId: J(1),
@@ -88,7 +95,7 @@ describe('new tags against real Postgres', () => {
         jobId: J(2),
         targetId,
         targetName: 'alpha',
-        score: 50,
+        score: 65,
         reasons: ['reason 2'],
         override: true,
       },

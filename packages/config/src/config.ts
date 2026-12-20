@@ -112,8 +112,6 @@ const envSchema = z
     JSEARCH_PUBLISHERS: publisherList,
     JSEARCH_COUNTRY: z.preprocess(emptyToUndefined, isoCode('country').default('de')),
     JSEARCH_LANGUAGE: z.preprocess(emptyToUndefined, isoCode('language').optional()),
-    // How many postings per Target per run the prerank passes on when neither the Target nor the Global defaults set it.
-    PRERANK_TOP_N: z.coerce.number().int().min(1).default(20),
     // Company boards: each ATS is scheduled when its interval is set. Only marked boards of the
     // Board directory are fetched, at most this many requests per second to each ATS host.
     GREENHOUSE_INTERVAL_MINUTES: optionalInterval,
@@ -131,7 +129,7 @@ const envSchema = z
     // Secret: from env only.
     TOKENHARBOR_API_KEY: optionalText,
     TOKENHARBOR_MODEL: optionalText,
-    // A model per AI feature for the chat completions runners, for example fit_score=vendor/model. The primary only.
+    // A model per AI feature for the chat completions runners, for example job_facts=vendor/model. The primary only.
     AI_FEATURE_MODELS: featureModelList,
     // Optional OpenRouter backup: answers a job feature when the primary fails runner-wide, both or neither,
     // only with AI_RUNNER set. Secret: from env only.
@@ -256,8 +254,6 @@ export interface Config {
   };
   /** Minutes between Gone cold checks, an integer of at least 1. */
   goneColdIntervalMinutes: number;
-  /** Default prerank_top_n, an integer of at least 1. */
-  prerankTopN: number;
   /** Requests per second to each ATS host, a positive number. */
   boardRequestsPerSecond: number;
   /** null means no AI runner is configured and nothing is scored. */
@@ -375,7 +371,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
             },
     },
     goneColdIntervalMinutes: e.GONE_COLD_INTERVAL_MINUTES,
-    prerankTopN: e.PRERANK_TOP_N,
     boardRequestsPerSecond: e.BOARD_REQUESTS_PER_SECOND,
     ai: aiConfig(e),
     aiBackup:

@@ -54,9 +54,9 @@ export const criteriaSchema = z.object({
   remoteAllowed: z.boolean().nullable(),
   /** 0 means no floor. */
   salaryFloor: z.number().int().min(0).max(10_000_000).nullable(),
-  /** Used by AI scoring; 0 lets everything through. */
+  /** The fit score at or above which a candidate is tagged; 0 tags every candidate. */
   alertThreshold: z.number().int().min(0).max(100).nullable(),
-  /** What the user can speak, for the AI fit score, for example "de:A2". */
+  /** What the user can speak, for the language check, for example "de:A2"; unset checks no language. */
   languageAbility: words,
   /** Role families the Target wants; unset means every family except other. */
   roleFamilies: closedList(ROLE_FAMILIES, z.enum(ROLE_FAMILIES)),
@@ -67,8 +67,6 @@ export const criteriaSchema = z.object({
   ),
   /** Seniorities the Target prefers; unset means every level fits. */
   seniorities: closedList(TARGET_SENIORITIES, z.enum(SENIORITIES).exclude(['unknown'])),
-  /** Integer from 1 to 200. */
-  prerankTopN: z.number().int().min(1).max(200).nullable(),
   /**
    * Days without a status change before an application goes Gone cold; null disables the check. A Global
    * default only: the Tracker's check reads it from the defaults, and upsertTarget refuses it on a Target.
@@ -96,7 +94,6 @@ export const emptyCriteria = (): Criteria => ({
   roleFamilies: null,
   employmentTypes: null,
   seniorities: null,
-  prerankTopN: null,
   goneColdDays: null,
 });
 
@@ -158,7 +155,6 @@ export function resolveCriteria(globals: Criteria, target: Criteria): ResolvedCr
     salaryFloor: pick('salaryFloor'),
     alertThreshold: pick('alertThreshold'),
     languageAbility: pick('languageAbility'),
-    prerankTopN: pick('prerankTopN'),
     roleFamilies: pick('roleFamilies') ?? [...UNSET_ROLE_FAMILIES],
     employmentTypes: pick('employmentTypes') ?? [...UNSET_EMPLOYMENT_TYPES],
     seniorities: pick('seniorities') ?? [...TARGET_SENIORITIES],

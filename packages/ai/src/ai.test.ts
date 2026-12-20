@@ -43,13 +43,13 @@ describe('ai.call log line', () => {
       logger,
     );
     await withLogContext({ jobId: 'job-1', targetId: 'target-1' }, () =>
-      ai.run('user-1', 'fit_score', 'prompt', parseJson),
+      ai.run('user-1', 'job_facts', 'prompt', parseJson),
     );
     expect(parsed()).toEqual([
       expect.objectContaining({
         level: 'info',
         event: 'ai.call',
-        feature: 'fit_score',
+        feature: 'job_facts',
         runner: 'openrouter',
         model: 'vendor/model',
         inputTokens: 120,
@@ -106,21 +106,6 @@ describe('ai.call log line', () => {
     );
     await expect(ai.run('user-1', 'ai_merge', 'prompt', parseJson)).rejects.toThrow(AiError);
     expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', snippet: 'raw output' });
-  });
-
-  it('never logs the answer of a fit_score call, whose prompt holds the search keywords', async () => {
-    const { logger, lines } = collect();
-    const ai = createAi(
-      noLog,
-      runner(() => Promise.resolve(result('echoed keyword known-value'))),
-      {},
-      logger,
-    );
-    await expect(ai.run('user-1', 'fit_score', 'prompt', parseJson)).rejects.toThrow(AiError);
-    expect(lines).toHaveLength(1);
-    expect(lines[0]).toContain('bad_output');
-    expect(lines[0]).not.toContain('known-value');
-    expect(lines[0]).not.toContain('snippet');
   });
 
   it("never logs the answer of a mail_classify call, which is about the owner's mail", async () => {

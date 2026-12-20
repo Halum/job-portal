@@ -17,7 +17,6 @@ import {
   EMPLOYMENT_TYPES,
   IN_GERMANY,
   ROLE_FAMILIES,
-  ROLE_MATCHES,
   SENIORITIES,
   WORK_MODES,
   type Matching,
@@ -116,48 +115,17 @@ const jobSchema = z.object({
 const scoreSchema = z.object({
   targetId: z.string(),
   targetName: z.string(),
-  prerankScore: z.number(),
   unknownLocation: z
     .boolean()
     .describe('The place could not be resolved, so the radius was not checked.'),
-  score: z.number().nullable().describe('AI fit score 0 to 100; null while unscored.'),
+  score: z
+    .number()
+    .nullable()
+    .describe(
+      'Fit score 0 to 100, computed in code from the Job facts and the Target (role family, Germany, work mode, seniority)',
+    ),
   reasons: z.array(z.string()),
   redFlags: z.array(z.string()),
-  languages: z
-    .array(
-      z.object({
-        language: z.string(),
-        required: z.enum(['none', 'optional', 'required']),
-        level: z.string().nullable(),
-        phrase: z.string().nullable(),
-      }),
-    )
-    .describe('What the posting demands, as the AI extracted it.'),
-  languageMet: z
-    .boolean()
-    .nullable()
-    .describe(
-      'Judged in code against the Target language ability; null when the Target sets none.',
-    ),
-  facts: z
-    .object({
-      roleMatch: z.enum(ROLE_MATCHES),
-      seniority: z.enum(SENIORITIES),
-      employmentType: z.enum(EMPLOYMENT_TYPES),
-      workMode: z.enum(WORK_MODES),
-      inGermany: z.enum(IN_GERMANY),
-      yearsRequired: z.number().nullable(),
-      postingLanguage: z.enum(['de', 'en', 'unknown']),
-      germanImplied: z
-        .boolean()
-        .describe(
-          'The posting is in German and named no German requirement, so German B2 was assumed.',
-        ),
-    })
-    .nullable()
-    .describe(
-      'The facts the AI extracted that the score is computed from (role match, Germany, work mode), plus seniority, employment type and years shown only; null while unscored or for older scores.',
-    ),
   tagged: z.boolean().describe('Scored at or above the alert threshold.'),
 });
 
@@ -166,10 +134,10 @@ const dropSchema = z.object({
     .enum(DROP_REASONS)
     .describe('The first check that kept the Job from becoming a candidate of the Target'),
   detail: z
-    .record(z.string(), z.union([z.string(), z.number()]))
+    .record(z.string(), z.union([z.string(), z.number(), z.array(z.string())]))
     .nullable()
     .describe(
-      'What the check found: word (exclusion_word), entry (blocked_company), distanceKm and nearest (too_far), prerankScore, cutoffScore (the prerank score of the last Job kept) and topN (below_top_n, a cut within the Jobs evaluated together: the new Jobs of one run, or every stored Job when the Target or the Global defaults were edited); null for the others',
+      'What the check found: word (exclusion_word), entry (blocked_company), distanceKm and nearest (too_far), employmentType (employment_type), primaryFamily and secondaryFamilies (role_family), unmet, the required languages above the Target language ability such as de:B2 (language); null for the others (awaiting_facts: the Job waits for its Job facts)',
     ),
 });
 
@@ -215,19 +183,23 @@ const runSchema = z.object({
   status: z.enum(RUN_STATUSES),
   fetched: z.number(),
   newPostings: z.number(),
-  prerankPassed: z.number().describe('Job and Target pairs that passed the filters and prerank'),
-  scored: z.number().describe('Job and Target pairs that got an AI fit score in this run'),
+  prerankPassed: z
+    .number()
+    .describe('Job and Target pairs that became candidates in this run (the name is historical)'),
+  scored: z.number().describe('Of those, the pairs that got a fit score, computed in code'),
   tagged: z.number().describe('Of those, the pairs at or above the alert threshold'),
   classified: z.number().describe('Jobs classified into Job facts in this run'),
   aiRejections: z
     .number()
-    .describe('Review items raised in this run for scores below the threshold'),
+    .describe(
+      'ai_fit_rejection Review items raised in this run for scores below the threshold, after a classification',
+    ),
   aiMergeItems: z
     .number()
     .describe(
       'ai_merge Review items raised in this run for pairs of Jobs the AI judged to be one job',
     ),
-  aiCalls: z.number().describe('AI calls of this run: Job facts, fit scores and merge checks'),
+  aiCalls: z.number().describe('AI calls of this run: Job facts and merge checks'),
   aiCostUsd: z
     .number()
     .nullable()
@@ -356,7 +328,9 @@ export function registerTools(
         targetId: z
           .uuid()
           .optional()
-          .describe('Only Jobs that passed the hard filters and prerank of this Target.'),
+          .describe(
+            'Only the candidates of this Target: Jobs that passed its hard filters and fact checks.',
+          ),
         minScore: z
           .number()
           .int()
@@ -364,7 +338,7 @@ export function registerTools(
           .max(100)
           .optional()
           .describe(
-            'With targetId: only Jobs whose AI fit score for that Target is at least this. Unscored Jobs never match, not even 0.',
+            'With targetId: only Jobs whose fit score for that Target is at least this. Unscored Jobs never match, not even 0.',
           ),
         tagged: z
           .boolean()
@@ -488,7 +462,7 @@ export function registerTools(
     'get_job',
     {
       description:
-        'Get one Job with all its postings (each as the source gave it), its Job facts with the runner and model that classified it, its tracking, its Timeline (oldest first), its notes, for each Target it is a candidate for its AI fit score, reasons, red flags, language judgement, tag and unknown-location flag, for each Target it did not become a candidate of the drop reason (drops), and a packets summary (Application packet count, newest version, version marked sent).',
+        'Get one Job with all its postings (each as the source gave it), its Job facts with the runner and model that classified it, its tracking, its Timeline (oldest first), its notes, for each Target it is a candidate for its fit score (computed in code from the Job facts), reasons, red flags, tag and unknown-location flag, for each Target it did not become a candidate of the drop reason (drops), and a packets summary (Application packet count, newest version, version marked sent).',
       inputSchema: { jobId: z.uuid() },
       outputSchema: {
         job: jobSchema.extend({
@@ -706,7 +680,7 @@ export function registerTools(
     'upsert_target',
     {
       description:
-        'Create a Target, or update the one with this name. Only the criteria keys you pass change; null clears a field so it inherits the Global default again. Exclusion words and blocked companies add up with the Global defaults. radiusKm 0 means the same city only; paused stops matching. The Target is matched at once over every stored Job and its list_jobs candidates are replaced; a Target with no keywords gets the top N stored Jobs at once (the newest), because nothing scores them. salaryFloor is stored but not enforced yet (no source reports salary). roleFamilies, employmentTypes and seniorities are lists of distinct values from fixed lists (unknown is never one); unset everywhere, they mean every role family except other, every employment type except talent_pool and gig, and every seniority. Editing criteria never rescores a Job that already has an AI fit score (that would cost AI calls); only alertThreshold changes what is tagged, because the tag is derived from the score and the threshold when read.',
+        'Create a Target, or update the one with this name. Only the criteria keys you pass change; null clears a field so it inherits the Global default again. Exclusion words and blocked companies add up with the Global defaults. radiusKm 0 means the same city only; paused stops matching. The Target is matched at once over every stored Job from their Job facts, with no AI call, and its candidates, drop reasons and fit scores are replaced. Keywords only drive the searches; which Jobs become candidates is decided by the hard filters and the Job facts (roleFamilies, employmentTypes, languageAbility), and a Job not classified yet waits with drop reason awaiting_facts. salaryFloor is stored but not enforced yet (no source reports salary). roleFamilies, employmentTypes and seniorities are lists of distinct values from fixed lists (unknown is never one); unset everywhere, they mean every role family except other, every employment type except talent_pool and gig, and every seniority. The fit score is role 50 for a primary family in roleFamilies or 30 for a secondary one, in Germany 25 (unknown 10), work mode fitting remoteAllowed 10, seniority in seniorities 15 (unknown 8). The tag is derived from the score and alertThreshold when read.',
       inputSchema: {
         name: z.string().trim().min(1).max(100),
         paused: z.boolean().optional(),
@@ -740,7 +714,7 @@ export function registerTools(
     'update_global_defaults',
     {
       description:
-        'Change the Global defaults. Only the keys you pass change; null clears a field. goneColdDays (integer of at least 1, null disables) is the number of days without a status change after which an application goes Gone cold; it only applies here, not on a Target. roleFamilies, employmentTypes and seniorities are lists of distinct values from fixed lists (unknown is never one); unset everywhere, they mean every role family except other, every employment type except talent_pool and gig, and every seniority.',
+        'Change the Global defaults. Only the keys you pass change; null clears a field. goneColdDays (integer of at least 1, null disables) is the number of days without a status change after which an application goes Gone cold; it only applies here, not on a Target. Every active Target is matched again at once, its candidates, drop reasons and fit scores replaced. roleFamilies, employmentTypes and seniorities are lists of distinct values from fixed lists (unknown is never one); unset everywhere, they mean every role family except other, every employment type except talent_pool and gig, and every seniority.',
       inputSchema: { criteria: criteriaPatchSchema },
       outputSchema: { defaults: criteriaSchema },
     },
@@ -758,7 +732,7 @@ export function registerTools(
     'get_run_history',
     {
       description:
-        'List recent Runs, newest first: source, status, counts (fetched, new postings, prerank passed, scored, tagged, AI rejections, AI calls, AI cost in US dollars) and errors, plus aiTotals: every AI call ever logged for the user (calls, failures, tokens, cost where reported).',
+        'List recent Runs, newest first: source, status, counts (fetched, new postings, prerankPassed: the pairs that became candidates, scored, tagged, classified, AI rejections, AI calls, AI cost in US dollars) and errors, plus aiTotals: every AI call ever logged for the user (calls, failures, tokens, cost where reported).',
       inputSchema: { limit: z.number().int().min(1).max(100).optional() },
       outputSchema: {
         runs: z.array(runSchema),
