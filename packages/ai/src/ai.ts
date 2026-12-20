@@ -1,7 +1,9 @@
 import { desc, eq, sql } from 'drizzle-orm';
 import type { Db } from '@job-portal/db';
+import type { Logger } from '@job-portal/shared';
 import {
   AiError,
+  SNIPPET_CHARS,
   type AiFeature,
   type AiResult,
   type AiRunner,
@@ -100,28 +102,57 @@ export interface Ai {
   ) => Promise<AiOutput<T>>;
 }
 
-export function createAi(log: AiLog, runner: AiRunner, featureModels: FeatureModels = {}): Ai {
+/** Features whose answers hold public job data only, so an unusable answer may be quoted in the log. */
+const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['fit_score', 'ai_merge']);
+
+/**
+ * `logger` gets one ai.call line per call, the same values as the call table plus the Job and Target of the
+ * log context; an unusable fit_score or ai_merge answer adds its first characters, a mail_classify answer never.
+ */
+export function createAi(
+  log: AiLog,
+  runner: AiRunner,
+  featureModels: FeatureModels = {},
+  logger?: Logger,
+): Ai {
   return {
     async run(userId, feature, prompt, parse) {
       const started = Date.now();
       const base = { runner: runner.name, feature };
       const model = featureModels[feature];
+      const record = async (
+        call: Omit<CallRecord, 'createdAt'>,
+        snippet?: string,
+      ): Promise<void> => {
+        await log.record(userId, call);
+        const quoted =
+          call.errorClass === 'bad_output' && snippet !== undefined && SNIPPET_FEATURES.has(feature)
+            ? { snippet: snippet.slice(0, SNIPPET_CHARS) }
+            : {};
+        logger?.[call.outcome === 'ok' ? 'info' : 'warn'](
+          { event: 'ai.call', ...call, ...quoted },
+          'AI call',
+        );
+      };
       let result: AiResult;
       try {
         result = await runner.complete(prompt, model);
       } catch (err) {
         const error =
           err instanceof AiError ? err : new AiError('request', 'unexpected runner failure');
-        await log.record(userId, {
-          ...base,
-          model: model ?? runner.model,
-          inputTokens: null,
-          outputTokens: null,
-          costUsd: null,
-          durationMs: Date.now() - started,
-          outcome: 'error',
-          errorClass: error.errorClass,
-        });
+        await record(
+          {
+            ...base,
+            model: model ?? runner.model,
+            inputTokens: null,
+            outputTokens: null,
+            costUsd: null,
+            durationMs: Date.now() - started,
+            outcome: 'error',
+            errorClass: error.errorClass,
+          },
+          error.snippet,
+        );
         throw error;
       }
       const usage = {
@@ -137,10 +168,10 @@ export function createAi(log: AiLog, runner: AiRunner, featureModels: FeatureMod
         value = parse(result.text);
       } catch {
         // The call was paid for even though its answer is no use: keep its tokens and cost.
-        await log.record(userId, { ...usage, outcome: 'error', errorClass: 'bad_output' });
+        await record({ ...usage, outcome: 'error', errorClass: 'bad_output' }, result.text);
         throw new AiError('bad_output', 'the answer did not match the expected shape');
       }
-      await log.record(userId, { ...usage, outcome: 'ok', errorClass: null });
+      await record({ ...usage, outcome: 'ok', errorClass: null });
       return { value, model: result.model, costUsd: result.costUsd };
     },
   };

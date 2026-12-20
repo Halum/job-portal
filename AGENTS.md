@@ -39,7 +39,7 @@ Search and tracking system for job postings: sources are polled on a schedule, p
 
 ## Architecture map
 
-- `packages/shared`: logger.
+- `packages/shared`: the pino JSON logger (`createLogger`: string level, `redact` paths, `secrets` scrubbed from every line), `withLogContext` (one AsyncLocalStorage read by the mixin: runId, source, userId, step, jobId, targetId, requestId, job on every line written inside it), `serializeError` and `errorMessage` (the one error shape for logs and run rows: a failed query keeps its SQL, never its parameters) and `logProcessFailures`. Every line has a stable `event`; the list, Loki labels and runbook queries are in `docs/logging.md`, ADR agent 0035.
 - `packages/config`: zod-validated env config (`loadConfig`, with `AI_FEATURE_MODELS` (feature=model pairs over `AI_FEATURES`, an unknown or repeated feature a ConfigError, refused with the claude runner), `OPENWEBNINJA_API_KEYS`, `JSEARCH_INTERVAL_MINUTES`, `JSEARCH_PUBLISHERS` (unset linkedin,indeed, `any` none, empty is a ConfigError), `JSEARCH_COUNTRY`, `JSEARCH_LANGUAGE`, the JSearch source existing only with an interval and at least one key, one key serving the JSearch, LinkedIn and Indeed APIs).
 - `packages/db`: Drizzle on postgres.js client, `pingDb` and `runMigrationsWithLock` (advisory lock, one tracking table per module in schema `drizzle`).
 - `packages/accounts`: schema `accounts`, users table, seed, constant-time bearer token check (`MCP_BEARER_TOKEN`).

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig } from './config';
+import { ConfigError, loadConfig, secretValues } from './config';
 
 const valid = {
   DATABASE_URL: 'postgres://u:p@localhost:5432/db',
@@ -575,5 +575,40 @@ describe('loadConfig', () => {
         expect(() => loadConfig({ ...valid, ALERT_THRESHOLD: bad })).toThrow('ALERT_THRESHOLD');
       }
     });
+  });
+});
+
+describe('secretValues', () => {
+  it('lists every key, token and secret URL of the configuration, and the seed email', () => {
+    const config = loadConfig({
+      ...valid,
+      SEED_USER_EMAIL: 'owner@example.invalid',
+      AI_RUNNER: 'openrouter',
+      OPENROUTER_API_KEY: 'placeholder-ai-key',
+      OPENROUTER_MODEL: 'vendor/model',
+      JSEARCH_INTERVAL_MINUTES: '60',
+      OPENWEBNINJA_API_KEYS: 'test-key-1,test-key-2',
+      GMAIL_CLIENT_ID: 'placeholder-client-id',
+      GMAIL_CLIENT_SECRET: 'placeholder-client-secret',
+      GMAIL_REFRESH_TOKEN: 'placeholder-refresh-token',
+      NOTIFY_WEBHOOK_URL: 'https://hook.example.invalid/placeholder',
+      NOTIFY_TOPIC_ID: '42',
+    });
+    expect(secretValues(config).sort()).toEqual(
+      [
+        valid.DATABASE_URL,
+        valid.REDIS_URL,
+        valid.MCP_BEARER_TOKEN,
+        'owner@example.invalid',
+        'placeholder-ai-key',
+        'test-key-1',
+        'test-key-2',
+        'placeholder-client-id',
+        'placeholder-client-secret',
+        'placeholder-refresh-token',
+        'https://hook.example.invalid/placeholder',
+        '42',
+      ].sort(),
+    );
   });
 });

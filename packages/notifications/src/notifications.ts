@@ -38,7 +38,7 @@ export interface NotificationsDeps {
   backoffMs?: number;
   sleep?: (ms: number) => Promise<void>;
   fetch?: typeof fetch;
-  log?: Pick<Logger, 'warn'>;
+  log?: Pick<Logger, 'warn' | 'info'>;
 }
 
 /** What a finished run tells Notifications. */
@@ -476,7 +476,17 @@ export function createNotifications(
         .select({ n: count() })
         .from(messages)
         .where(and(eq(messages.userId, userId), eq(messages.status, 'pending')));
-      return { ...sent, unsent: row?.n ?? 0 };
+      const result = { ...sent, unsent: row?.n ?? 0 };
+      log?.info(
+        {
+          event: 'notify.send',
+          ...result,
+          failing: report.failing.length,
+          checked: report.checked.length,
+        },
+        'notifications sent',
+      );
+      return result;
     },
   };
 }

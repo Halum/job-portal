@@ -1,0 +1,88 @@
+# Logging
+
+Both processes write one JSON object per line to stdout. Docker keeps the lines in json-file logs (10 files of 20 MB per service, set on the `x-app` anchor in `compose.prod.yaml`). The design is ADR agent 0035.
+
+## Every line
+
+- `level`: debug, info, warn, error or fatal, as a string.
+- `time`: ISO 8601.
+- `name`: the process, `api` or `worker` (`smoke` and `boards` for the scripts).
+- `event`: a stable name from the list below. Count and filter by it, never by `msg`, which may change.
+- `msg`: a short human message.
+- `err`: on failures, the error from `serializeError` (type, message, stack frames, and `code`, `constraint`, `table`, `column`, `errorClass`, `status`, `cause` when known).
+
+Context fields come from `withLogContext` and appear on every line written inside it, by any module:
+
+- `runId`, `source`, `userId`: one Pipeline run.
+- `step`: the run step (discovery, matching, ai_merge, scoring, notifications).
+- `jobId` and `targetId` around each fit score call, `jobId` and `otherJobId` around each AI merge check.
+- `job`: the worker's own checks (`mail`, `gone-cold`).
+- `requestId`: one API request.
+
+## Events
+
+| event | level | fields |
+| --- | --- | --- |
+| `run.start` | info | context only |
+| `step.start` | info | `step` |
+| `step.end` | info, error when the step threw | `step`, `ok`, `durationMs`, the step's counts (discovery `fetched`, `newPostings`, `newJobs`, `errorCount`. Matching `prerankPassed`. ai_merge `asked`, `calls`, `items`, `costUsd`, `errorCount`. Scoring `scored`, `tagged`, `rejections`, `calls`, `costUsd`, `errorCount`. Notifications `digestSent`, `alertsSent`, `unsent`), or `err` |
+| `run.end` | info, warn with errors, error when failed | `status`, every run count, `aiCostUsd`, `errorCount`, `errors` (the run row's error lines), `durationMs` |
+| `run.skipped` | warn | `source`: a run for that source was already active |
+| `run.stale` | warn | `stale`: runs failed as lost on worker start |
+| `source.request` | info, warn when not 200 | `api`, `keyPosition`, `publisher`, `status`, `failure`, `jobsReturned`, `durationMs` (JSearch family, never the key or the query text) |
+| `ai.call` | info, warn on error | `runner`, `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, fit_score and ai_merge only) |
+| `notify.send` | info | `digestSent`, `alertsSent`, `unsent`, `failing`, `checked` |
+| `mail.poll` | info | `status`, `seen`, `applied`, `noted`, `review`, `unmatched`, `ignored`, `aiCalls`, `durationMs` |
+| `gone_cold.check` | info | `moved` |
+| `job.failed` | error | `job`, `err`: a scheduled tick that threw (the database down before the run row, a mail poll crash) |
+| `worker.error` | error | `err`: BullMQ or Redis trouble |
+| `mcp.tool` | info, warn when the result is an error, error when it threw | `tool`, `isError`, `durationMs` (never the arguments or the result) |
+| `http.request` | info, warn for 401, error for 5xx, debug for /health | `requestId`, `method`, `route` (`/bank`, `/health`, `/files`, `/files/:id`, `/mcp`, `other`), `status`, `durationMs`, `bytes` for files, `remoteAddress` for /bank. Successful MCP calls are logged per tool instead |
+| `process.ready` | info | the process started |
+| `process.shutdown` | info | `signal` |
+| `process.start_failed` | fatal | `err`, then exit 1 |
+| `process.crash` | fatal | `err` of an uncaught exception or unhandled rejection, then exit 1 |
+
+`source.request` and `ai.call` repeat the `request_log` table and the AI calls table on purpose: the dashboard reads logs only, the tables back the MCP tools. Removing either one breaks the other reader.
+
+## What never reaches a line
+
+- Keys, tokens, the webhook address, database and Redis URLs and the seed email: pino redacts fields such as `apiKey`, `authorization` and `webhookUrl`, and every finished line is scrubbed of the configured secret values of at least 8 characters (`secretValues` in `packages/config`).
+- The owner's data in database errors: a failed query keeps its SQL, never its parameters, and a Postgres error drops `detail`. Run rows use the same rule through `errorMessage`.
+- Search criteria (the JSearch query text), MCP tool arguments and results, uploaded file names, mail content and the answer of a `mail_classify` call.
+
+## Loki labels
+
+Only `service` (from `name`), `level` and at most `source` become labels. Alloy's docker discovery adds the container and compose service. Everything else (`runId`, `jobId`, `targetId`, `requestId`, `tool`, `model`, `keyPosition`, `status`) stays a JSON field, read with `| json`. A label per run or Job would make one stream each.
+
+## Questions and queries
+
+Why did a run fail:
+
+```logql
+{service="worker"} | json | event="run.end" | status!="completed"
+```
+
+Then take its `runId` and read the whole run in order. The failing step has `event="step.end"` and `ok="false"` with `err`, and `job.failed` covers a tick that never got a run row.
+
+```logql
+{service="worker"} | json | runId="<id>"
+```
+
+What did a run cost: `aiCostUsd` on its `run.end` line. Over time:
+
+```logql
+sum by (feature) (sum_over_time({service="worker"} | json | event="ai.call" | unwrap costUsd [1d]))
+```
+
+Which Job failed to score: the `ai.call` lines with `feature="fit_score"` and `outcome="error"` carry `jobId`, `targetId` and `errorClass`.
+
+```logql
+{service="worker"} | json | event="ai.call" | feature="fit_score" | outcome="error"
+```
+
+Which API key slot is refused: `source.request` lines with `status` 429, 401 or 403, by `api` and `keyPosition`.
+
+## Levels
+
+`LOG_LEVEL` stays `info` in production. `debug` adds the /health lines.

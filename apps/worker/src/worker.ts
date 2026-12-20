@@ -1,7 +1,7 @@
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { Pipeline } from '@job-portal/pipeline';
-import type { Logger } from '@job-portal/shared';
+import { withLogContext, type Logger } from '@job-portal/shared';
 
 export interface WorkerHandle {
   close: () => Promise<void>;
@@ -14,10 +14,10 @@ export interface ScheduledSource {
 }
 
 /** A check that runs on its own schedule next to the sources, such as the daily Gone cold check. */
-export interface ScheduledCheck {
+export interface ScheduledCheck<T = unknown> {
   /** Integer of at least 1; validated by loadConfig. */
   intervalMinutes: number;
-  run: () => Promise<unknown>;
+  run: () => Promise<T>;
 }
 
 export interface WorkerOptions {
@@ -27,7 +27,7 @@ export interface WorkerOptions {
   sources: ScheduledSource[];
   goneCold?: ScheduledCheck;
   /** The Gmail poll (run never throws for a Gmail, AI or token failure); null or unset means it is not scheduled. */
-  mail?: ScheduledCheck | null;
+  mail?: ScheduledCheck<object> | null;
   logger: Logger;
   connectTimeoutMs?: number;
 }
@@ -68,7 +68,7 @@ export async function startWorker({
   try {
     await queue.waitUntilReady();
     const stale = await pipeline.failStaleRuns();
-    if (stale > 0) logger.warn({ stale }, 'marked runs left running as failed');
+    if (stale > 0) logger.warn({ event: 'run.stale', stale }, 'marked runs left running as failed');
 
     const wanted = new Set(sources.map((s) => s.sourceId));
     if (goneCold) wanted.add(GONE_COLD);
@@ -104,29 +104,45 @@ export async function startWorker({
       QUEUE,
       async (job) => {
         if (job.name === MAIL_JOB) {
-          await mail?.run();
+          await withLogContext({ job: MAIL_JOB, userId }, async () => {
+            const t = Date.now();
+            const outcome = mail ? await mail.run() : {};
+            logger.info(
+              { event: 'mail.poll', ...outcome, durationMs: Date.now() - t },
+              'mail poll done',
+            );
+          });
           return;
         }
         if (job.name === GONE_COLD) {
-          const moved = goneCold ? await goneCold.run() : 0;
-          logger.info({ moved }, 'gone cold check done');
+          await withLogContext({ job: GONE_COLD, userId }, async () => {
+            const moved = goneCold ? await goneCold.run() : 0;
+            logger.info({ event: 'gone_cold.check', moved }, 'gone cold check done');
+          });
           return;
         }
+        // The Pipeline logs the run itself (run.start, step lines, run.end).
         const run = await pipeline.execute(userId, job.name);
-        if (run === null) logger.warn({ source: job.name }, 'run skipped: one is already active');
-        else
-          logger.info({ source: job.name, status: run.status, fetched: run.fetched }, 'run done');
+        if (run === null)
+          logger.warn(
+            { event: 'run.skipped', source: job.name },
+            'run skipped: one is already active',
+          );
       },
       { connection, concurrency: 1 },
     );
     worker.on('error', (err) => {
-      logger.error({ err }, 'worker error');
+      logger.error({ event: 'worker.error', err }, 'worker error');
+    });
+    // A tick that threw (the database down before the run row, a run that vanished, a mail poll crash).
+    worker.on('failed', (job, err) => {
+      logger.error({ event: 'job.failed', job: job?.name, err }, 'scheduled job failed');
     });
     await worker.waitUntilReady();
   } catch (err) {
     await close();
     throw err;
   }
-  logger.info({ sources: sources.map((s) => s.sourceId) }, 'worker ready');
+  logger.info({ event: 'process.ready', sources: sources.map((s) => s.sourceId) }, 'worker ready');
   return { close };
 }

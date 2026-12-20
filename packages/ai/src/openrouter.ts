@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { AiError, type AiErrorClass, type AiResult, type AiRunner } from './runner';
+import { AiError, SNIPPET_CHARS, type AiErrorClass, type AiResult, type AiRunner } from './runner';
 
 /** The providers that speak OpenAI's chat completions API, each with its label and address. */
 const PROVIDERS = {
@@ -76,10 +76,16 @@ export function createOpenRouterRunner({
       if (!res.ok)
         throw new AiError(classOf(res.status), `${label} answered HTTP ${String(res.status)}`);
       let parsed: z.infer<typeof responseSchema>;
+      let raw = '';
       try {
-        parsed = responseSchema.parse(await res.json());
+        raw = await res.text();
+        parsed = responseSchema.parse(JSON.parse(raw));
       } catch {
-        throw new AiError('bad_output', `${label} answer has an unexpected shape`);
+        throw new AiError(
+          'bad_output',
+          `${label} answer has an unexpected shape`,
+          raw.slice(0, SNIPPET_CHARS),
+        );
       }
       const text = parsed.choices[0]?.message.content;
       if (text === undefined || text === null || text === '') {
