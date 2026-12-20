@@ -109,7 +109,7 @@ export interface ScoreFacts {
 }
 
 /** Models sometimes wrap JSON in a code fence; the answer is the JSON inside it. */
-const unfence = (s: string): string =>
+export const unfence = (s: string): string =>
   s
     .replace(/^\s*```(?:json)?\s*/i, '')
     .replace(/\s*```\s*$/, '')

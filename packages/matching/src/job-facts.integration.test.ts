@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
-import { AiError, type Ai, type AiFeature } from '@job-portal/ai';
+import { AiError, type Ai, type AiFeature, type FailedAttempt } from '@job-portal/ai';
 import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
 import { factsFor } from './testing';
 
@@ -24,6 +24,8 @@ describe('Job facts classification against real Postgres', () => {
   let applied = new Set<string>();
   let calls: { feature: AiFeature; prompt: string }[] = [];
   let respond: (prompt: string) => Promise<string> | string;
+  /** Attempts that failed before the answer, as Ai.run reports a backup that answered. */
+  let failed: FailedAttempt[] = [];
 
   /** Behaves like createAi: an answer parse rejects is a bad_output AiError. */
   const ai: Ai = {
@@ -36,7 +38,7 @@ describe('Job facts classification against real Postgres', () => {
       } catch {
         throw new AiError('bad_output', 'the answer did not match the expected shape');
       }
-      return { value, runner: 'openrouter', model: 'vendor/model', costUsd: 0.01 };
+      return { value, runner: 'openrouter', model: 'vendor/model', costUsd: 0.01, failed };
     },
   };
   const make = (maxCallsPerPass?: number): Matching =>
@@ -65,6 +67,7 @@ describe('Job facts classification against real Postgres', () => {
     jobs = list;
     applied = new Set();
     calls = [];
+    failed = [];
     respond = () => answer();
   };
 
@@ -120,6 +123,45 @@ describe('Job facts classification against real Postgres', () => {
     calls = [];
     expect(await matching.classify(USER)).toMatchObject({ classified: 0, calls: 0 });
     expect(calls).toEqual([]);
+  });
+
+  it('never sends ids or links from the raw record when the Source sends no description', async () => {
+    reset([
+      job(5, {
+        raw: { refnr: 'REF-12345-ZZ', externeUrl: 'https://jobs.example.invalid/offer/987' },
+      }),
+    ]);
+    await make().classify(USER);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.prompt).toContain('Gamma role 5');
+    expect(calls[0]?.prompt).not.toContain('REF-12345-ZZ');
+    expect(calls[0]?.prompt).not.toContain('jobs.example.invalid');
+  });
+
+  it('when the backup answers, the Job is classified and the failed primary attempt still writes its line', async () => {
+    reset([job(7)]);
+    failed = [{ runner: 'tokenharbor', errorClass: 'rate_limit' }];
+    const result = await make().classify(USER);
+    expect(result).toMatchObject({ classified: 1, calls: 1 });
+    expect(result.errors).toEqual(['job facts failed (rate_limit) on tokenharbor for a Job']);
+    expect(await make().getJobFacts(USER, J(7))).toMatchObject({ runner: 'openrouter' });
+  });
+
+  it('when primary and backup both fail, each attempt writes its line and the Job stays unclassified', async () => {
+    reset([job(8)]);
+    respond = () =>
+      Promise.reject(
+        new AiError('timeout', 'no answer', undefined, [
+          { runner: 'tokenharbor', errorClass: 'rate_limit' },
+          { runner: 'openrouter', errorClass: 'timeout' },
+        ]),
+      );
+    const result = await make(1).classify(USER);
+    expect(result.errors).toEqual([
+      'job facts failed (rate_limit) on tokenharbor for a Job',
+      'job facts failed (timeout) on openrouter for a Job',
+    ]);
+    expect(await make().getJobFacts(USER, J(8))).toBeNull();
   });
 
   it('never classifies a Job with an application status', async () => {

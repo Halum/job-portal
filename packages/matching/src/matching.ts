@@ -723,7 +723,9 @@ export function createMatching(
         // The row lock is held through the AI call, as scoring does: a second worker skips this Job, and the
         // database frees it if this worker dies.
         const step = await db.transaction(
-          async (tx): Promise<'none' | 'classified' | 'job_failed' | 'runner_failed'> => {
+          async (
+            tx,
+          ): Promise<'none' | 'skipped' | 'classified' | 'job_failed' | 'runner_failed'> => {
             const [picked] = await tx
               .select({ id: jobFacts.id, jobId: jobFacts.jobId })
               .from(jobFacts)
@@ -744,7 +746,7 @@ export function createMatching(
             if (!picked) return 'none';
             seen.push(picked.id);
             const job = byId.get(picked.jobId);
-            if (!job) return 'none';
+            if (!job) return 'skipped';
             result.calls += 1;
             let answered;
             try {
@@ -753,7 +755,11 @@ export function createMatching(
               );
             } catch (err) {
               const cls = err instanceof AiError ? err.errorClass : 'request';
-              result.errors.push(`job facts failed (${cls}) for a Job`);
+              // One line per failed attempt, naming its runner: the Pipeline opens ai:<runner>:<class> from it.
+              const attempts = err instanceof AiError ? err.attempts : [];
+              if (attempts.length === 0) result.errors.push(`job facts failed (${cls}) for a Job`);
+              for (const f of attempts)
+                result.errors.push(`job facts failed (${f.errorClass}) on ${f.runner} for a Job`);
               if (isRunnerWide(cls)) return 'runner_failed';
               await tx
                 .update(jobFacts)
@@ -761,6 +767,9 @@ export function createMatching(
                 .where(eq(jobFacts.id, picked.id));
               return 'job_failed';
             }
+            // The backup answered: the primary's failed attempt still opens its failure type.
+            for (const f of answered.failed)
+              result.errors.push(`job facts failed (${f.errorClass}) on ${f.runner} for a Job`);
             if (answered.costUsd !== null)
               result.costUsd = (result.costUsd ?? 0) + answered.costUsd;
             await tx
