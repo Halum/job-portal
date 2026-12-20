@@ -20,6 +20,7 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Hard filter**: a per-Target pass or fail check (radius, remote preference) applied before scoring.
 - **Candidate**: a Job that passed a Target's hard filters and prerank in a Run (table `matching.candidates`); the AI scoring ticket tags Jobs on top of it.
 - **Prerank**: the keyword score per Target that keeps only the top prerank_top_n Postings for the AI.
+- **Drop reason**: why a Job did not become a Candidate of a Target, the first check that dropped it, in the order Matching applies them: already_applied, exclusion_word, blocked_company, remote_not_allowed, too_far, no_keyword_match, below_top_n. Stored with a short detail (the word, the entry, the distance, the prerank score) in table `matching.drops`, replaced the way Candidates are. An unresolved place is never a Drop reason: it passes with its unknown-location flag.
 - **Fit score**: the AI's 0 to 100 rating of a Job against one Target, with reasons and red flags.
 - **AI runner**: the one interface for calling an AI, with an OpenRouter and a `claude -p` implementation.
 - **AI call log**: one row per AI call (runner, model, feature, tokens, cost where reported, duration, outcome, error class), table `ai.calls`; its totals show in `get_run_history`.

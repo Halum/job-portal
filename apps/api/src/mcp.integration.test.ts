@@ -729,6 +729,40 @@ describe('MCP endpoint over real HTTP', () => {
       expect(await ids(made.target.id)).toEqual(before.filter((id) => id !== applied));
     });
 
+    it('get_job names the Drop reason per Target that did not match, and list_jobs lists the dropped Jobs', async () => {
+      type DropOut = { reason: string; detail: unknown };
+      const made = (
+        await call('upsert_target', {
+          name: 'drop check',
+          criteria: { keywords: ['zzzunmatched'] },
+        })
+      ).structuredContent as { target: TargetOut };
+      const targetId = made.target.id;
+      const page = (await call('list_jobs', { targetId, dropped: true, limit: 1 }))
+        .structuredContent as { jobs: { id: string; drop: DropOut }[]; nextCursor: string | null };
+      expect(page.jobs).toHaveLength(1);
+      expect(page.nextCursor).not.toBeNull();
+      const all = (await call('list_jobs', { targetId, dropped: true, limit: 200 }))
+        .structuredContent as { jobs: { id: string; drop: DropOut }[] };
+      const missed = all.jobs.find((j) => j.drop.reason === 'no_keyword_match');
+      expect(missed?.drop).toEqual({ reason: 'no_keyword_match', detail: null });
+      const jobId = missed?.id ?? '';
+      const got = (await call('get_job', { jobId })).structuredContent as {
+        job: { drops: (DropOut & { targetId: string; targetName: string; evaluatedAt: string })[] };
+      };
+      expect(got.job.drops).toContainEqual({
+        targetId,
+        targetName: 'drop check',
+        reason: 'no_keyword_match',
+        detail: null,
+        evaluatedAt: expect.any(String) as string,
+      });
+      expect((await call('list_jobs', { dropped: true })).isError).toBe(true);
+      expect((await call('list_jobs', { targetId, dropped: true, minScore: 1 })).isError).toBe(
+        true,
+      );
+    });
+
     it("user B cannot read or edit user A's Targets", async () => {
       const made = (
         await call('upsert_target', { name: 'mine', criteria: { keywords: ['alpha'] } })

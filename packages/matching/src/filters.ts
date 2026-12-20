@@ -12,11 +12,34 @@ export interface MatchableJob {
   recency: Date;
 }
 
-export interface FilterOutcome {
-  pass: boolean;
-  /** True when the place could not be resolved: the job passes but the user should look at it. */
-  unknownLocation: boolean;
-}
+/** The reasons a Job does not become a candidate of a Target, in the order Matching checks them. */
+export const DROP_REASONS = [
+  'already_applied',
+  'exclusion_word',
+  'blocked_company',
+  'remote_not_allowed',
+  'too_far',
+  'no_keyword_match',
+  'below_top_n',
+] as const;
+
+/** Why a Job did not become a candidate of a Target: the first check that dropped it, with what it found. */
+export type Drop =
+  | { reason: 'already_applied'; detail: null }
+  | { reason: 'exclusion_word'; detail: { word: string } }
+  | { reason: 'blocked_company'; detail: { entry: string } }
+  | { reason: 'remote_not_allowed'; detail: null }
+  | { reason: 'too_far'; detail: { distanceKm: number; nearest: string } }
+  | { reason: 'no_keyword_match'; detail: null }
+  | { reason: 'below_top_n'; detail: { prerankScore: number; topN: number } };
+
+export type FilterOutcome =
+  | {
+      pass: true;
+      /** True when the place could not be resolved: the job passes but the user should look at it. */
+      unknownLocation: boolean;
+    }
+  | { pass: false; drop: Drop };
 
 // A remote marker stands alone: at the start or after a separator or bracket, and before the end,
 // a separator or bracket ("Berlin (Remote)", "Engineer - Remote", "Remote, Germany"), or as "fully
@@ -61,24 +84,42 @@ export function hardFilter(
   places: PlaceTable,
 ): FilterOutcome {
   const text = [job.title, job.company, job.location].filter((s) => s !== null).join(' ');
-  if (c.exclusionWords.some((w) => has(text, w))) return { pass: false, unknownLocation: false };
+  const word = c.exclusionWords.find((w) => has(text, w));
+  if (word !== undefined)
+    return { pass: false, drop: { reason: 'exclusion_word', detail: { word } } };
   const company = job.company ?? '';
-  if (c.blockedCompanies.some((b) => has(company, b)))
-    return { pass: false, unknownLocation: false };
+  const entry = c.blockedCompanies.find((b) => has(company, b));
+  if (entry !== undefined)
+    return { pass: false, drop: { reason: 'blocked_company', detail: { entry } } };
 
   if (isRemote(job)) {
     // A remote posting has no place to measure: it passes unless remote work is refused.
-    return { pass: c.remoteAllowed !== false, unknownLocation: false };
+    return c.remoteAllowed === false
+      ? { pass: false, drop: { reason: 'remote_not_allowed', detail: null } }
+      : { pass: true, unknownLocation: false };
   }
 
   const wanted = c.locations ?? [];
   if (wanted.length === 0 || c.radiusKm === null) return { pass: true, unknownLocation: false };
-  const targets = wanted.map((w) => places.resolve(w)).filter((p) => p !== null);
+  const targets = wanted.flatMap((w) => {
+    const p = places.resolve(w);
+    return p === null ? [] : [{ wanted: w, place: p }];
+  });
   const at = job.location === null ? null : places.resolve(job.location);
   if (targets.length === 0 || at === null) return { pass: true, unknownLocation: true };
   const radius = c.radiusKm;
-  const near = targets.some((t) => t.key === at.key || distanceKm(t, at) <= radius);
-  return { pass: near, unknownLocation: false };
+  if (targets.some((t) => t.place.key === at.key || distanceKm(t.place, at) <= radius))
+    return { pass: true, unknownLocation: false };
+  const [nearest] = targets
+    .map((t) => ({ wanted: t.wanted, km: distanceKm(t.place, at) }))
+    .sort((a, b) => a.km - b.km);
+  return {
+    pass: false,
+    drop: {
+      reason: 'too_far',
+      detail: { distanceKm: Math.round(nearest?.km ?? 0), nearest: nearest?.wanted ?? '' },
+    },
+  };
 }
 
 const flatten = (v: unknown, out: string[]): string[] => {
@@ -124,4 +165,49 @@ export function prerank<T extends { job: MatchableJob; score: number }>(
         a.job.id.localeCompare(b.job.id),
     )
     .slice(0, topN);
+}
+
+/** One Job that passed a Target's hard filters, with its prerank score. */
+export interface Passed {
+  job: MatchableJob;
+  unknownLocation: boolean;
+  score: number;
+}
+
+/**
+ * Hard filters then prerank of one Target over the given Jobs: the candidates, and every other Job
+ * with the first check that dropped it.
+ */
+export function matchTarget(
+  jobs: MatchableJob[],
+  c: ResolvedCriteria,
+  places: PlaceTable,
+  topN: number,
+): { passed: Passed[]; dropped: { job: MatchableJob; drop: Drop }[] } {
+  const keywords = c.keywords ?? [];
+  const dropped: { job: MatchableJob; drop: Drop }[] = [];
+  const scored: Passed[] = [];
+  for (const job of jobs) {
+    const outcome = hardFilter(job, c, places);
+    if (outcome.pass)
+      scored.push({
+        job,
+        unknownLocation: outcome.unknownLocation,
+        score: prerankScore(job, keywords),
+      });
+    else dropped.push({ job, drop: outcome.drop });
+  }
+  const passed = prerank(scored, topN, keywords.length > 0);
+  const kept = new Set(passed.map((p) => p.job.id));
+  for (const s of scored) {
+    if (kept.has(s.job.id)) continue;
+    dropped.push({
+      job: s.job,
+      drop:
+        keywords.length > 0 && s.score === 0
+          ? { reason: 'no_keyword_match', detail: null }
+          : { reason: 'below_top_n', detail: { prerankScore: s.score, topN } },
+    });
+  }
+  return { passed, dropped };
 }

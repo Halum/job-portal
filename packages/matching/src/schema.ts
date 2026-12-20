@@ -12,6 +12,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 import type { Criteria } from './criteria';
+import type { Drop } from './filters';
 import type { LanguageRequirement } from './scoring';
 
 /** Each module owns one Postgres schema; no other module queries it. */
@@ -109,5 +110,28 @@ export const scores = matchingSchema.table(
     unique('scores_target_job').on(t.targetId, t.jobId),
     index('scores_user_idx').on(t.userId, t.targetId),
     check('scores_range', sql`${t.score} between 0 and 100`),
+  ],
+);
+
+/**
+ * Why a Job did not become a candidate of a Target: the first check that dropped it. Replaced the way
+ * candidates are; a Job that becomes a candidate loses its row.
+ */
+export const drops = matchingSchema.table(
+  'drops',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').notNull(),
+    targetId: uuid('target_id')
+      .notNull()
+      .references(() => targets.id),
+    jobId: uuid('job_id').notNull(),
+    reason: text('reason').$type<Drop['reason']>().notNull(),
+    detail: jsonb('detail').$type<Drop['detail']>(),
+    evaluatedAt: timestamp('evaluated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('drops_target_job').on(t.targetId, t.jobId),
+    index('drops_user_job_idx').on(t.userId, t.jobId),
   ],
 );

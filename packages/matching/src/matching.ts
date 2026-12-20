@@ -24,7 +24,7 @@ import {
   type CriteriaPatch,
   type ResolvedCriteria,
 } from './criteria';
-import { hardFilter, prerank, prerankScore, type MatchableJob } from './filters';
+import { matchTarget, type Drop, type MatchableJob } from './filters';
 import { germanPlaces, type PlaceTable } from './places';
 import { parseSearchUrl, queryKey } from './search-url';
 import {
@@ -34,7 +34,7 @@ import {
   parseAssessment,
   type LanguageRequirement,
 } from './scoring';
-import { candidates, globalDefaults, scores, tagOverrides, targets } from './schema';
+import { candidates, drops, globalDefaults, scores, tagOverrides, targets } from './schema';
 
 export interface TargetView {
   id: string;
@@ -148,6 +148,14 @@ export interface JobScore {
   tagged: boolean;
 }
 
+/** Why a Job is not a candidate of one Target. */
+export type JobDrop = Drop & {
+  jobId: string;
+  targetId: string;
+  targetName: string;
+  evaluatedAt: Date;
+};
+
 export interface Matching {
   /** Hard filters and prerank for each active Target over the given Jobs; returns how many passed in total. */
   run: (userId: string, jobIds: string[]) => Promise<{ prerankPassed: number }>;
@@ -186,6 +194,8 @@ export interface Matching {
    * score at or above the threshold the Target resolves to now, so editing a threshold retags without a new call.
    */
   listScores: (userId: string, jobId: string) => Promise<JobScore[]>;
+  /** The Drop reasons of one Job (per Target) or of one Target (per Job), ordered by Target name then Job id. */
+  listDrops: (userId: string, filter: { jobId?: string; targetId?: string }) => Promise<JobDrop[]>;
   /**
    * The pairs tagged now that were scored at or after `since`, plus every tag override whatever its date (the
    * caller, the digest, remembers which pairs it already listed). Candidates of active Targets only; a pair
@@ -208,6 +218,8 @@ const DEFAULT_MAX_CALLS_PER_PASS = 50;
 const MAX_CONSECUTIVE_FAILURES = 3;
 /** Most search requests one fetch makes (keywords x places over all active Targets). */
 export const MAX_QUERIES = 50;
+/** Drop rows per insert: 7 columns each stays far under the 65535 parameters of one statement. */
+const DROP_CHUNK = 1000;
 
 const read = (stored: unknown): Criteria =>
   criteriaSchema.parse({ ...emptyCriteria(), ...(stored as object) });
@@ -257,53 +269,108 @@ export function createMatching(
     return rows.map((t) => view(globals, t));
   };
 
-  /** Jobs Matching may look at (all of the user's when `jobIds` is not given), minus those with an application status. */
-  const matchable = async (userId: string, jobIds?: string[]): Promise<MatchableJob[]> => {
-    const jobs = await loadJobs(userId, jobIds);
-    if (!hasApplication || jobs.length === 0) return jobs;
+  /**
+   * Jobs Matching may look at (all of the user's when `jobIds` is not given), split into those with an
+   * application status (never matched) and the rest.
+   */
+  const matchable = async (
+    userId: string,
+    jobIds?: string[],
+  ): Promise<{ jobs: MatchableJob[]; applied: string[] }> => {
+    const all = await loadJobs(userId, jobIds);
+    if (!hasApplication || all.length === 0) return { jobs: all, applied: [] };
     const blocked = await hasApplication(
       userId,
-      jobs.map((j) => j.id),
+      all.map((j) => j.id),
     );
-    return jobs.filter((j) => !blocked.has(j.id));
+    return {
+      jobs: all.filter((j) => !blocked.has(j.id)),
+      applied: all.filter((j) => blocked.has(j.id)).map((j) => j.id),
+    };
   };
 
-  /** The Jobs that pass a Target's hard filters and prerank. */
-  const topFor = (c: ResolvedCriteria, jobs: MatchableJob[]) => {
-    const scored = jobs.flatMap((job) => {
-      const outcome = hardFilter(job, c, table);
-      return outcome.pass
-        ? [
-            {
-              job,
-              unknownLocation: outcome.unknownLocation,
-              score: prerankScore(job, c.keywords ?? []),
-            },
-          ]
-        : [];
-    });
-    return prerank(scored, c.prerankTopN ?? defaultPrerankTopN, (c.keywords ?? []).length > 0);
+  /** The hard filters and prerank of a Target, with the Drop reason of every Job that did not pass. */
+  const matchFor = (
+    c: ResolvedCriteria,
+    { jobs, applied }: Awaited<ReturnType<typeof matchable>>,
+  ) => {
+    const { passed, dropped } = matchTarget(jobs, c, table, c.prerankTopN ?? defaultPrerankTopN);
+    const already: Drop = { reason: 'already_applied', detail: null };
+    return {
+      passed,
+      dropped: [
+        ...applied.map((jobId) => ({ jobId, drop: already })),
+        ...dropped.map((d) => ({ jobId: d.job.id, drop: d.drop })),
+      ],
+    };
   };
 
-  const insertCandidates = async (
-    tx: Pick<Db, 'insert'>,
+  /**
+   * Stores a Target's outcome: new candidates, their Drop rows removed, and a Drop row (replacing an
+   * older one) for each dropped Job that is not a candidate already (a run sees only new Jobs, and an
+   * older pass stands until a rematch).
+   */
+  const store = async (
+    tx: Pick<Db, 'insert' | 'delete' | 'select'>,
     userId: string,
     targetId: string,
-    top: ReturnType<typeof topFor>,
+    { passed, dropped }: ReturnType<typeof matchFor>,
   ): Promise<void> => {
-    if (top.length === 0) return;
-    await tx
-      .insert(candidates)
-      .values(
-        top.map((s) => ({
-          userId,
-          targetId,
-          jobId: s.job.id,
-          prerankScore: s.score,
-          unknownLocation: s.unknownLocation,
-        })),
-      )
-      .onConflictDoNothing();
+    if (passed.length > 0) {
+      await tx
+        .insert(candidates)
+        .values(
+          passed.map((s) => ({
+            userId,
+            targetId,
+            jobId: s.job.id,
+            prerankScore: s.score,
+            unknownLocation: s.unknownLocation,
+          })),
+        )
+        .onConflictDoNothing();
+      await tx.delete(drops).where(
+        and(
+          eq(drops.targetId, targetId),
+          inArray(
+            drops.jobId,
+            passed.map((s) => s.job.id),
+          ),
+        ),
+      );
+    }
+    // Chunked: a rematch drops nearly every stored Job, and one insert has at most 65535 parameters.
+    for (let i = 0; i < dropped.length; i += DROP_CHUNK) {
+      const chunk = dropped.slice(i, i + DROP_CHUNK);
+      const kept = await tx
+        .select({ jobId: candidates.jobId })
+        .from(candidates)
+        .where(
+          and(
+            eq(candidates.targetId, targetId),
+            inArray(
+              candidates.jobId,
+              chunk.map((d) => d.jobId),
+            ),
+          ),
+        );
+      const candidate = new Set(kept.map((k) => k.jobId));
+      const rows = chunk
+        .filter((d) => !candidate.has(d.jobId))
+        .map((d) => ({ userId, targetId, jobId: d.jobId, ...d.drop }));
+      if (rows.length === 0) continue;
+      await tx
+        .insert(drops)
+        .values(rows)
+        .onConflictDoUpdate({
+          target: [drops.targetId, drops.jobId],
+          set: {
+            reason: sql`excluded.reason`,
+            detail: sql`excluded.detail`,
+            evaluatedAt: sql`now()`,
+          },
+        });
+    }
   };
 
   /**
@@ -311,18 +378,19 @@ export function createMatching(
    * and its candidates replaced. The caller holds the Target's row lock and runs this in its transaction.
    */
   const rematch = async (
-    tx: Pick<Db, 'insert' | 'delete'>,
+    tx: Pick<Db, 'insert' | 'delete' | 'select'>,
     userId: string,
     globals: Criteria,
     target: typeof targets.$inferSelect,
   ): Promise<void> => {
     await tx.delete(candidates).where(eq(candidates.targetId, target.id));
+    await tx.delete(drops).where(eq(drops.targetId, target.id));
     if (target.paused) return;
-    await insertCandidates(
+    await store(
       tx,
       userId,
       target.id,
-      topFor(view(globals, target).resolved, await matchable(userId)),
+      matchFor(view(globals, target).resolved, await matchable(userId)),
     );
   };
 
@@ -330,6 +398,7 @@ export function createMatching(
     async run(userId, jobIds) {
       if (jobIds.length === 0) return { prerankPassed: 0 };
       const jobs = await matchable(userId, jobIds);
+      if (jobs.jobs.length === 0 && jobs.applied.length === 0) return { prerankPassed: 0 };
       const globals = await getGlobals(userId);
       let prerankPassed = 0;
       for (const { id } of await activeTargets(userId)) {
@@ -338,9 +407,9 @@ export function createMatching(
         prerankPassed += await db.transaction(async (tx) => {
           const [row] = await tx.select().from(targets).where(eq(targets.id, id)).for('update');
           if (!row || row.paused) return 0;
-          const top = topFor(view(globals, row).resolved, jobs);
-          await insertCandidates(tx, userId, id, top);
-          return top.length;
+          const outcome = matchFor(view(globals, row).resolved, jobs);
+          await store(tx, userId, id, outcome);
+          return outcome.passed.length;
         });
       }
       return { prerankPassed };
@@ -495,6 +564,28 @@ export function createMatching(
       }));
     },
 
+    async listDrops(userId, { jobId, targetId }) {
+      const rows = await db
+        .select({ d: drops, targetName: targets.name })
+        .from(drops)
+        .innerJoin(targets, eq(targets.id, drops.targetId))
+        .where(
+          and(
+            eq(drops.userId, userId),
+            jobId === undefined ? undefined : eq(drops.jobId, jobId),
+            targetId === undefined ? undefined : eq(drops.targetId, targetId),
+          ),
+        )
+        .orderBy(asc(targets.name), asc(drops.jobId));
+      return rows.map(({ d, targetName }) => ({
+        ...({ reason: d.reason, detail: d.detail } as Drop),
+        jobId: d.jobId,
+        targetId: d.targetId,
+        targetName,
+        evaluatedAt: d.evaluatedAt,
+      }));
+    },
+
     async listNewTags(userId, since) {
       const rows = await db
         .select({ jobId: candidates.jobId, t: targets, s: scores, o: tagOverrides.id })
@@ -598,7 +689,7 @@ export function createMatching(
               .from(scores)
               .where(and(eq(scores.targetId, picked.targetId), eq(scores.jobId, picked.jobId)));
             if (already) return 'skipped';
-            const [job] = await matchable(userId, [picked.jobId]);
+            const [job] = (await matchable(userId, [picked.jobId])).jobs;
             if (!job) return 'skipped';
             const targetCriteria = read(target.criteria);
             const criteria = resolveCriteria(globals, targetCriteria);
