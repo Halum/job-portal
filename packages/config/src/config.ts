@@ -1,5 +1,11 @@
 import { z } from 'zod';
-import { CLAUDE_EFFORTS, type ClaudeEffort } from '@job-portal/ai';
+import {
+  AI_FEATURES,
+  CLAUDE_EFFORTS,
+  type AiFeature,
+  type ClaudeEffort,
+  type FeatureModels,
+} from '@job-portal/ai';
 import { LOG_LEVELS } from '@job-portal/shared';
 
 export class ConfigError extends Error {
@@ -52,6 +58,30 @@ const publisherList = z
       ctx.addIssue({ code: 'custom', message: 'any cannot be combined with other publishers' });
     return list.length === 1 && list[0] === 'any' ? [] : list;
   });
+// feature=model pairs, comma separated; empty is unset. Each feature once, from the one AI_FEATURES list.
+const featureModelList = z
+  .string()
+  .optional()
+  .transform((raw, ctx): FeatureModels => {
+    const out: FeatureModels = {};
+    const entries = (raw ?? '')
+      .split(',')
+      .map((p) => p.trim())
+      .filter((p) => p !== '');
+    for (const entry of entries) {
+      const [feature = '', model = '', ...rest] = entry.split('=').map((p) => p.trim());
+      const bad = (message: string): void => {
+        ctx.addIssue({ code: 'custom', message });
+      };
+      if (!(AI_FEATURES as readonly string[]).includes(feature))
+        bad(`unknown feature in ${entry} (known: ${AI_FEATURES.join(', ')})`);
+      else if (model === '' || rest.length > 0) bad(`${entry} must be feature=model`);
+      else if (out[feature as AiFeature] !== undefined) bad(`${entry} repeats ${feature}`);
+      else out[feature as AiFeature] = model;
+    }
+    return out;
+  });
+
 // An ISO 3166 country or ISO 639 language code, lower case.
 const isoCode = (what: string) =>
   z
@@ -101,6 +131,8 @@ const envSchema = z
     // Secret: from env only.
     TOKENHARBOR_API_KEY: optionalText,
     TOKENHARBOR_MODEL: optionalText,
+    // A model per AI feature for the chat completions runners, for example fit_score=vendor/model.
+    AI_FEATURE_MODELS: featureModelList,
     CLAUDE_BINARY_PATH: optionalText,
     CLAUDE_MODEL: optionalText,
     CLAUDE_EFFORT: z.preprocess(emptyToUndefined, z.enum(CLAUDE_EFFORTS).default('low')),
@@ -160,6 +192,12 @@ const envSchema = z
     if (e.AI_RUNNER === 'tokenharbor')
       (['TOKENHARBOR_API_KEY', 'TOKENHARBOR_MODEL'] as const).forEach(need);
     if (e.AI_RUNNER === 'claude') need('CLAUDE_MODEL');
+    if (e.AI_RUNNER === 'claude' && Object.keys(e.AI_FEATURE_MODELS).length > 0)
+      ctx.addIssue({
+        code: 'custom',
+        path: ['AI_FEATURE_MODELS'],
+        message: 'not supported when AI_RUNNER is claude',
+      });
     // Settings that only make sense together: when one is set the others are required.
     const together = (keys: readonly (keyof typeof e)[]): void => {
       const set = keys.find((k) => e[k] !== undefined);
@@ -181,7 +219,13 @@ const interval = (minutes: number | undefined): IntervalConfig | null =>
 
 /** The configured AI runner, with only the settings that runner needs. */
 export type AiConfig =
-  | { runner: 'openrouter' | 'tokenharbor'; apiKey: string; model: string }
+  | {
+      runner: 'openrouter' | 'tokenharbor';
+      apiKey: string;
+      model: string;
+      /** Models per feature; a feature not listed uses `model`. */
+      featureModels: FeatureModels;
+    }
   | { runner: 'claude'; binaryPath: string; model: string; effort: ClaudeEffort };
 
 export interface Config {
@@ -263,6 +307,7 @@ function aiConfig(e: z.infer<typeof envSchema>): AiConfig | null {
       runner: 'openrouter',
       apiKey: e.OPENROUTER_API_KEY ?? '',
       model: e.OPENROUTER_MODEL ?? '',
+      featureModels: e.AI_FEATURE_MODELS,
     };
   }
   if (e.AI_RUNNER === 'tokenharbor') {
@@ -270,6 +315,7 @@ function aiConfig(e: z.infer<typeof envSchema>): AiConfig | null {
       runner: 'tokenharbor',
       apiKey: e.TOKENHARBOR_API_KEY ?? '',
       model: e.TOKENHARBOR_MODEL ?? '',
+      featureModels: e.AI_FEATURE_MODELS,
     };
   }
   if (e.AI_RUNNER === 'claude') {

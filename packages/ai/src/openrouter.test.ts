@@ -166,6 +166,21 @@ describe('Token Harbor runner', () => {
     },
   );
 
+  it('a model given with the call replaces the configured one', async () => {
+    let sent: unknown;
+    const r = createOpenRouterRunner({
+      name: 'tokenharbor',
+      apiKey: 'placeholder-key',
+      model: 'vendor/model-b',
+      fetch: (_input: string | URL | Request, init?: RequestInit) => {
+        sent = JSON.parse(typeof init?.body === 'string' ? init.body : '');
+        return Promise.resolve(Response.json({ choices: [{ message: { content: 'x' } }] }));
+      },
+    });
+    expect((await r.complete('p', 'vendor/model-c')).model).toBe('vendor/model-c');
+    expect(sent).toMatchObject({ model: 'vendor/model-c' });
+  });
+
   it('a bad answer names Token Harbor', async () => {
     await expect(runner(200, { choices: 'x' }).complete('p')).rejects.toMatchObject({
       errorClass: 'bad_output',

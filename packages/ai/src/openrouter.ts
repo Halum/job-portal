@@ -52,13 +52,13 @@ export function createOpenRouterRunner({
   return {
     name,
     model,
-    async complete(prompt): Promise<AiResult> {
+    async complete(prompt, callModel = model): Promise<AiResult> {
       let res: Response;
       try {
         res = await doFetch(`${baseUrl}/chat/completions`, {
           method: 'POST',
           headers: { authorization: `Bearer ${apiKey}`, 'content-type': 'application/json' },
-          body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }] }),
+          body: JSON.stringify({ model: callModel, messages: [{ role: 'user', content: prompt }] }),
           signal: AbortSignal.timeout(timeoutMs),
         });
       } catch (err) {
@@ -82,7 +82,7 @@ export function createOpenRouterRunner({
       }
       return {
         text,
-        model: parsed.model ?? model,
+        model: parsed.model ?? callModel,
         inputTokens: parsed.usage?.prompt_tokens ?? null,
         outputTokens: parsed.usage?.completion_tokens ?? null,
         costUsd: parsed.usage?.cost ?? null,

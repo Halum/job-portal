@@ -24,6 +24,13 @@ export class AiError extends Error {
   }
 }
 
+/** Every feature that makes AI calls, as named in the call log. */
+export const AI_FEATURES = ['fit_score', 'ai_merge', 'mail_classify'] as const;
+export type AiFeature = (typeof AI_FEATURES)[number];
+
+/** A model per feature; a feature not listed uses the runner's model. */
+export type FeatureModels = Partial<Record<AiFeature, string>>;
+
 /** Effort levels `claude -p --effort` accepts. */
 export const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type ClaudeEffort = (typeof CLAUDE_EFFORTS)[number];
@@ -53,5 +60,6 @@ export interface AiRunner {
   readonly name: 'openrouter' | 'tokenharbor' | 'claude';
   /** The configured model, for the log of a call that failed before an answer named one. */
   readonly model: string;
-  complete: (prompt: string) => Promise<AiResult>;
+  /** `model` replaces the configured model for this call (the claude runner ignores it). */
+  complete: (prompt: string, model?: string) => Promise<AiResult>;
 }

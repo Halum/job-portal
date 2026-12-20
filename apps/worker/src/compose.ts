@@ -87,7 +87,10 @@ export async function composeApp(
             ...net,
           });
   const aiLog = createAiLog(db);
-  const ai = runner === null ? undefined : createAi(aiLog, runner);
+  const ai =
+    runner === null
+      ? undefined
+      : createAi(aiLog, runner, config.ai?.runner === 'claude' ? {} : config.ai?.featureModels);
   const review = createReview(db);
   // A Job with any application status is skipped by matching (hasApplication, from the Tracker).
   // (`discovery` and `tracker` are created below; the callbacks only run during a run, after they exist.)
