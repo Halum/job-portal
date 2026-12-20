@@ -68,6 +68,57 @@ describe('resolveCriteria', () => {
       ...unset,
       exclusionWords: [],
       blockedCompanies: [],
+      roleFamilies: [
+        'backend',
+        'fullstack',
+        'frontend',
+        'mobile',
+        'devops_platform',
+        'data_engineering',
+        'ai_ml',
+        'business_automation',
+        'solutions_engineering',
+        'test_qa',
+        'industrial_controls',
+        'embedded',
+        'robotics',
+        'security',
+      ],
+      employmentTypes: ['full_time', 'part_time', 'working_student', 'internship', 'contract'],
+      seniorities: ['intern', 'working_student', 'junior', 'mid', 'senior', 'lead'],
+    });
+  });
+
+  it('lets a Target list of families, employment types or seniorities replace the Global one', () => {
+    const globals = base({
+      roleFamilies: ['backend', 'other'],
+      employmentTypes: ['gig'],
+      seniorities: ['junior'],
+    });
+    expect(resolveCriteria(globals, emptyCriteria())).toMatchObject({
+      roleFamilies: ['backend', 'other'],
+      employmentTypes: ['gig'],
+      seniorities: ['junior'],
+    });
+    const target = base({
+      roleFamilies: ['ai_ml'],
+      employmentTypes: ['talent_pool', 'full_time'],
+      seniorities: ['mid', 'senior'],
+    });
+    expect(resolveCriteria(globals, target)).toMatchObject({
+      roleFamilies: ['ai_ml'],
+      employmentTypes: ['talent_pool', 'full_time'],
+      seniorities: ['mid', 'senior'],
+    });
+  });
+
+  it('keeps an empty Target list as set, not as unset', () => {
+    const globals = base({ roleFamilies: ['backend'] });
+    const target = base({ roleFamilies: [], employmentTypes: [], seniorities: [] });
+    expect(resolveCriteria(globals, target)).toMatchObject({
+      roleFamilies: [],
+      employmentTypes: [],
+      seniorities: [],
     });
   });
 });
@@ -126,6 +177,49 @@ describe('applyPatch and the zod rules', () => {
 const URL_A =
   'https://www.arbeitsagentur.de/jobsuche/suche?wo=Musterstadt&umkreis=15&arbeitszeit=tz&angebotsart=1';
 const URL_B = 'https://www.arbeitsagentur.de/jobsuche/suche?was=koch&wo=Beispielburg&umkreis=5';
+
+describe('roleFamilies, employmentTypes and seniorities', () => {
+  it('are unset by default and can be set and cleared through a patch', () => {
+    const e = emptyCriteria();
+    expect([e.roleFamilies, e.employmentTypes, e.seniorities]).toEqual([null, null, null]);
+    const set = applyPatch(e, {
+      roleFamilies: ['fullstack', 'other'],
+      employmentTypes: ['gig', 'talent_pool'],
+      seniorities: ['lead'],
+    });
+    expect(set).toMatchObject({
+      roleFamilies: ['fullstack', 'other'],
+      employmentTypes: ['gig', 'talent_pool'],
+      seniorities: ['lead'],
+    });
+    expect(applyPatch(set, { roleFamilies: null }).roleFamilies).toBeNull();
+  });
+
+  it.each([
+    ['roleFamilies', ['backend', 'backend']],
+    ['roleFamilies', ['cooking']],
+    ['roleFamilies', ['unknown']],
+    ['employmentTypes', ['unknown']],
+    ['employmentTypes', ['gig', 'gig']],
+    ['employmentTypes', ['volunteer']],
+    ['seniorities', ['unknown']],
+    ['seniorities', ['junior', 'junior']],
+    ['seniorities', ['principal']],
+    ['seniorities', 'junior'],
+  ])('rejects %s = %j', (key, value) => {
+    expect(criteriaPatchSchema.safeParse({ [key]: value }).success).toBe(false);
+  });
+
+  it('accepts every listable value once, the full list being the cap', () => {
+    const resolved = resolveCriteria(emptyCriteria(), emptyCriteria());
+    const all = {
+      roleFamilies: [...resolved.roleFamilies, 'other'],
+      employmentTypes: [...resolved.employmentTypes, 'gig', 'talent_pool'],
+      seniorities: resolved.seniorities,
+    };
+    expect(criteriaPatchSchema.safeParse(all).success).toBe(true);
+  });
+});
 
 describe('bundesagenturSearches', () => {
   it('is unset by default and a Target list replaces the Global one', () => {

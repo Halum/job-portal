@@ -706,7 +706,7 @@ export function registerTools(
     'upsert_target',
     {
       description:
-        'Create a Target, or update the one with this name. Only the criteria keys you pass change; null clears a field so it inherits the Global default again. Exclusion words and blocked companies add up with the Global defaults. radiusKm 0 means the same city only; paused stops matching. The Target is matched at once over every stored Job and its list_jobs candidates are replaced; a Target with no keywords gets the top N stored Jobs at once (the newest), because nothing scores them. salaryFloor is stored but not enforced yet (no source reports salary). Editing criteria never rescores a Job that already has an AI fit score (that would cost AI calls); only alertThreshold changes what is tagged, because the tag is derived from the score and the threshold when read.',
+        'Create a Target, or update the one with this name. Only the criteria keys you pass change; null clears a field so it inherits the Global default again. Exclusion words and blocked companies add up with the Global defaults. radiusKm 0 means the same city only; paused stops matching. The Target is matched at once over every stored Job and its list_jobs candidates are replaced; a Target with no keywords gets the top N stored Jobs at once (the newest), because nothing scores them. salaryFloor is stored but not enforced yet (no source reports salary). roleFamilies, employmentTypes and seniorities are lists of distinct values from fixed lists (unknown is never one); unset everywhere, they mean every role family except other, every employment type except talent_pool and gig, and every seniority. Editing criteria never rescores a Job that already has an AI fit score (that would cost AI calls); only alertThreshold changes what is tagged, because the tag is derived from the score and the threshold when read.',
       inputSchema: {
         name: z.string().trim().min(1).max(100),
         paused: z.boolean().optional(),
@@ -740,7 +740,7 @@ export function registerTools(
     'update_global_defaults',
     {
       description:
-        'Change the Global defaults. Only the keys you pass change; null clears a field. goneColdDays (integer of at least 1, null disables) is the number of days without a status change after which an application goes Gone cold; it only applies here, not on a Target.',
+        'Change the Global defaults. Only the keys you pass change; null clears a field. goneColdDays (integer of at least 1, null disables) is the number of days without a status change after which an application goes Gone cold; it only applies here, not on a Target. roleFamilies, employmentTypes and seniorities are lists of distinct values from fixed lists (unknown is never one); unset everywhere, they mean every role family except other, every employment type except talent_pool and gig, and every seniority.',
       inputSchema: { criteria: criteriaPatchSchema },
       outputSchema: { defaults: criteriaSchema },
     },

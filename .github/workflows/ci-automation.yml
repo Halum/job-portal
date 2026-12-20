@@ -115,6 +115,8 @@ jobs:
           push: false
           cache-from: type=gha
           cache-to: type=gha,mode=max
+        env:
+          DOCKER_BUILD_RECORD_UPLOAD: false
 
   gitleaks:
     runs-on: ubuntu-latest
@@ -124,6 +126,7 @@ jobs:
       - uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: false
           # Same version as the pre-commit hook (brew gitleaks); the action's default is older and ignores [[allowlists]].
           GITLEAKS_VERSION: 8.30.1
 
