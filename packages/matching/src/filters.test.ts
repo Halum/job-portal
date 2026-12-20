@@ -1,6 +1,14 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { emptyCriteria, resolveCriteria, type Criteria } from './criteria';
-import { hardFilter, prerank, prerankScore, type MatchableJob } from './filters';
+import {
+  hardFilter,
+  matchTarget,
+  prerank,
+  prerankScore,
+  type Drop,
+  type DROP_REASONS,
+  type MatchableJob,
+} from './filters';
 import { createPlaceTable } from './places';
 
 const places = createPlaceTable(
@@ -189,4 +197,88 @@ describe('hardFilter remote detection', () => {
     ).toBe(false);
     expect(isRemote(job({ title: 'Büro im Homeoffice', location: 'Berlin' }))).toBe(true);
   });
+});
+
+describe('matchTarget drop reasons', () => {
+  const ids = (r: ReturnType<typeof matchTarget>) => ({
+    passed: r.passed.map((p) => p.job.id).sort(),
+    dropped: Object.fromEntries(r.dropped.map((d) => [d.job.id, d.drop])),
+  });
+
+  it('names the first hard filter that dropped each job, in the order they apply', () => {
+    const c = crit({
+      exclusionWords: ['spam'],
+      blockedCompanies: ['acme'],
+      remoteAllowed: false,
+      locations: ['Berlin', 'Köln'],
+      radiusKm: 30,
+    });
+    const r = matchTarget(
+      [
+        job({ id: 'excluded', title: 'Spam Helfer', company: 'Acme GmbH' }),
+        job({ id: 'blocked', company: 'Acme GmbH' }),
+        job({ id: 'remote', title: 'Engineer - Remote', location: 'Berlin' }),
+        job({ id: 'far', location: 'Düsseldorf' }),
+        job({ id: 'unknown', location: 'Musterstadt' }),
+        job({ id: 'near', location: 'Köln' }),
+      ],
+      c,
+      places,
+      10,
+    );
+    expect(ids(r)).toEqual({
+      passed: ['near', 'unknown'],
+      dropped: {
+        excluded: { reason: 'exclusion_word', detail: { word: 'spam' } },
+        blocked: { reason: 'blocked_company', detail: { entry: 'acme' } },
+        remote: { reason: 'remote_not_allowed', detail: null },
+        far: { reason: 'too_far', detail: { distanceKm: 51, nearest: 'Köln' } },
+      },
+    });
+    expect(r.passed.find((p) => p.job.id === 'unknown')?.unknownLocation).toBe(true);
+  });
+
+  it('drops a job with no keyword hit, then cuts the rest at the top N with the score', () => {
+    const c = crit({ keywords: ['alpha', 'koch'] });
+    const r = matchTarget(
+      [
+        job({ id: 'none', title: 'Beta' }),
+        job({ id: 'both', title: 'Alpha Koch' }),
+        job({ id: 'title', title: 'Alpha' }),
+        job({ id: 'raw', title: 'Gamma', raw: { text: 'koch gesucht' } }),
+      ],
+      c,
+      places,
+      2,
+    );
+    expect(ids(r)).toEqual({
+      passed: ['both', 'title'].sort(),
+      dropped: {
+        none: { reason: 'no_keyword_match', detail: null },
+        raw: { reason: 'below_top_n', detail: { prerankScore: 1, cutoffScore: 3, topN: 2 } },
+      },
+    });
+  });
+
+  it('without keywords nothing is a keyword miss: the oldest past the top N are cut', () => {
+    const r = matchTarget(
+      [
+        job({ id: 'old', title: 'Beta', recency: new Date('2025-01-01') }),
+        job({ id: 'new', title: 'Beta', recency: new Date('2026-06-01') }),
+      ],
+      crit({}),
+      places,
+      1,
+    );
+    expect(ids(r)).toEqual({
+      passed: ['new'],
+      dropped: {
+        old: { reason: 'below_top_n', detail: { prerankScore: 0, cutoffScore: 0, topN: 1 } },
+      },
+    });
+  });
+});
+
+it('DROP_REASONS and the Drop union name the same reasons', () => {
+  expectTypeOf<Drop['reason']>().toEqualTypeOf<(typeof DROP_REASONS)[number]>();
 });

@@ -10,7 +10,12 @@ import {
   type Discovery,
 } from '@job-portal/discovery';
 import type { AiLog } from '@job-portal/ai';
-import { criteriaPatchSchema, criteriaSchema, type Matching } from '@job-portal/matching';
+import {
+  criteriaPatchSchema,
+  criteriaSchema,
+  DROP_REASONS,
+  type Matching,
+} from '@job-portal/matching';
 import { RUN_STATUSES, type Pipeline } from '@job-portal/pipeline';
 import type { Mail, Notify } from '@job-portal/mail';
 import type { Documents } from '@job-portal/documents';
@@ -129,6 +134,18 @@ const scoreSchema = z.object({
       'Judged in code against the Target language ability; null when the Target sets none.',
     ),
   tagged: z.boolean().describe('Scored at or above the alert threshold.'),
+});
+
+const dropSchema = z.object({
+  reason: z
+    .enum(DROP_REASONS)
+    .describe('The first check that kept the Job from becoming a candidate of the Target'),
+  detail: z
+    .record(z.string(), z.union([z.string(), z.number()]))
+    .nullable()
+    .describe(
+      'What the check found: word (exclusion_word), entry (blocked_company), distanceKm and nearest (too_far), prerankScore, cutoffScore (the prerank score of the last Job kept) and topN (below_top_n, a cut within the Jobs evaluated together: the new Jobs of one run, or every stored Job when the Target or the Global defaults were edited); null for the others',
+    ),
 });
 
 const runSchema = z.object({
@@ -293,6 +310,12 @@ export function registerTools(
           .describe(
             'With targetId: true keeps Jobs scored at or above the threshold the Target uses now, false keeps Jobs scored below it. Unscored Jobs match neither.',
           ),
+        dropped: z
+          .boolean()
+          .optional()
+          .describe(
+            'With targetId: true lists the Jobs that did not become candidates of that Target instead, each with its drop reason. Not with minScore or tagged.',
+          ),
         discoveryState: z.enum(DISCOVERY_STATES).optional(),
         applicationStatus: z.enum(APPLICATION_STATUSES).optional(),
         discoveredSince: z.iso
@@ -308,7 +331,10 @@ export function registerTools(
             'A job link: only the Job that has a Posting on the same URL key (LinkedIn and Indeed links by the site job id, so another host or slug still matches). A read-only lookup, it adds nothing.',
           ),
       },
-      outputSchema: { jobs: z.array(jobSchema), nextCursor: z.string().nullable() },
+      outputSchema: {
+        jobs: z.array(jobSchema.extend({ drop: dropSchema.optional() })),
+        nextCursor: z.string().nullable(),
+      },
     },
     async ({
       limit,
@@ -316,12 +342,27 @@ export function registerTools(
       targetId,
       minScore,
       tagged,
+      dropped,
       discoveryState,
       applicationStatus,
       discoveredSince,
       applyByBefore,
       url,
     }) => {
+      if (
+        dropped === true &&
+        (targetId === undefined || minScore !== undefined || tagged !== undefined)
+      ) {
+        return {
+          isError: true,
+          content: [
+            {
+              type: 'text' as const,
+              text: 'dropped needs targetId and does not go with minScore or tagged: dropped Jobs have no score',
+            },
+          ],
+        };
+      }
       if ((minScore !== undefined || tagged !== undefined) && targetId === undefined) {
         return {
           isError: true,
@@ -339,9 +380,20 @@ export function registerTools(
           : null,
       );
       if (!filtered.ok) return filtered.error;
-      const byTarget = targetId
-        ? new Set(await matching.listJobIds(user.id, { targetId, minScore, tagged }))
-        : null;
+      const drops =
+        dropped === true && targetId
+          ? new Map(
+              (await matching.listDrops(user.id, { targetId })).map((d) => [
+                d.jobId,
+                { reason: d.reason, detail: d.detail },
+              ]),
+            )
+          : null;
+      const byTarget = drops
+        ? new Set(drops.keys())
+        : targetId
+          ? new Set(await matching.listJobIds(user.id, { targetId, minScore, tagged }))
+          : null;
       const jobIds =
         filtered.value && byTarget
           ? filtered.value.filter((id) => byTarget.has(id))
@@ -362,6 +414,7 @@ export function registerTools(
         jobs: page.jobs.map((j) => ({
           ...jobOut(j),
           tracking: { discoveryState: j.discoveryState, ...(states.get(j.id) ?? NO_APPLICATION) },
+          ...(drops?.has(j.id) ? { drop: drops.get(j.id) } : {}),
         })),
         nextCursor: page.nextCursor,
       };
@@ -373,7 +426,7 @@ export function registerTools(
     'get_job',
     {
       description:
-        'Get one Job with all its postings (each as the source gave it), its tracking, its Timeline (oldest first), its notes, for each Target it is a candidate for its AI fit score, reasons, red flags, language judgement, tag and unknown-location flag, and a packets summary (Application packet count, newest version, version marked sent).',
+        'Get one Job with all its postings (each as the source gave it), its tracking, its Timeline (oldest first), its notes, for each Target it is a candidate for its AI fit score, reasons, red flags, language judgement, tag and unknown-location flag, for each Target it did not become a candidate of the drop reason (drops), and a packets summary (Application packet count, newest version, version marked sent).',
       inputSchema: { jobId: z.uuid() },
       outputSchema: {
         job: jobSchema.extend({
@@ -381,6 +434,15 @@ export function registerTools(
           timeline: z.array(timelineSchema),
           notes: z.array(noteSchema),
           scores: z.array(scoreSchema),
+          drops: z
+            .array(
+              dropSchema.extend({
+                targetId: z.string(),
+                targetName: z.string(),
+                evaluatedAt: isoDate,
+              }),
+            )
+            .describe('Per Target the Job is not a candidate of: the first check that dropped it'),
           packets: z
             .object({
               count: z.number(),
@@ -394,10 +456,11 @@ export function registerTools(
     async ({ jobId }) => {
       const job = await discovery.getJob(user.id, jobId);
       if (!job) return { isError: true, content: [{ type: 'text', text: `No Job ${jobId}` }] };
-      const [states, { events, notes }, scores, packets] = await Promise.all([
+      const [states, { events, notes }, scores, drops, packets] = await Promise.all([
         tracker.getStates(user.id, [jobId]),
         tracker.getTimeline(user.id, jobId),
         matching.listScores(user.id, jobId),
+        matching.listDrops(user.id, { jobId }),
         documents.packetsOverview(user.id, jobId),
       ]);
       const out = {
@@ -412,6 +475,13 @@ export function registerTools(
           timeline: events.map((e) => ({ ...e, createdAt: e.createdAt.toISOString() })),
           notes: notes.map((n) => ({ ...n, createdAt: n.createdAt.toISOString() })),
           scores,
+          drops: drops.map((d) => ({
+            targetId: d.targetId,
+            targetName: d.targetName,
+            reason: d.reason,
+            detail: d.detail,
+            evaluatedAt: d.evaluatedAt.toISOString(),
+          })),
           packets,
         },
       };
