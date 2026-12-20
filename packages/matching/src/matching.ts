@@ -864,7 +864,14 @@ export function createMatching(
               );
             } catch (err) {
               const cls = err instanceof AiError ? err.errorClass : 'request';
-              result.errors.push(`fit score failed (${cls}) for a Job and Target`);
+              // One line per failed attempt, naming its runner: the Pipeline opens ai:<runner>:<class> from it.
+              const attempts = err instanceof AiError ? err.attempts : [];
+              if (attempts.length === 0)
+                result.errors.push(`fit score failed (${cls}) for a Job and Target`);
+              for (const f of attempts)
+                result.errors.push(
+                  `fit score failed (${f.errorClass}) on ${f.runner} for a Job and Target`,
+                );
               if (isRunnerWide(cls)) return 'runner_failed';
               await tx
                 .update(candidates)
@@ -872,6 +879,11 @@ export function createMatching(
                 .where(eq(candidates.id, picked.id));
               return 'pair_failed';
             }
+            // The backup answered: the primary's failed attempt still opens its failure type.
+            for (const f of assessed.failed)
+              result.errors.push(
+                `fit score failed (${f.errorClass}) on ${f.runner} for a Job and Target`,
+              );
             // null stays null (unknown) until some call reports a cost; 0 is a real cost.
             if (assessed.costUsd !== null)
               result.costUsd = (result.costUsd ?? 0) + assessed.costUsd;

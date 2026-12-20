@@ -94,7 +94,7 @@ export interface PipelineOptions {
    * a failed run (a webhook that is down is not a crash: Notifications keeps the messages).
    */
   notifications?: Pick<Notifications, 'afterRun'>;
-  /** Names the AI runner in failure types (`ai:<runner>:<class>`). Default "ai". */
+  /** Names the AI runner in failure types (`ai:<runner>:<class>`) when an error line names none. Default "ai". */
   aiRunnerName?: string;
   /**
    * Gets run.start, step.start and step.end per step and run.end lines; every line written during the run,
@@ -106,11 +106,12 @@ export interface PipelineOptions {
 const DEFAULT_STALE_AFTER_MS = 60 * 60 * 1000;
 
 const BOARD_LINE = /^(\S+) board (.+?): /;
-const AI_LINE = /^(?:fit score|job facts) failed \((\w+)\)(?: on (\w+))? for /;
+// "on <runner>" names the runner of the failed attempt (the primary or the backup); older lines name none.
+const AI_LINE = /^(?:fit score|job facts|AI merge check) failed \((\w+)\)(?: on (\w+))? for /;
 
 /**
  * The failure types one finished run shows, from the stable error lines Discovery (a failing board) and
- * Matching (a failed AI call with its class) write. A run sees only its own source's boards, and the AI
+ * Matching and the AI merge check (a failed AI call attempt with its class and runner) write. A run sees only its own source's boards, and the AI
  * types only when it made calls; whatever it could not see stays as it was.
  */
 function observeFailures(
@@ -124,7 +125,7 @@ function observeFailures(
     const board = BOARD_LINE.exec(line);
     if (board?.[1] === sourceId) failing.add(`board:${sourceId}:${board[2] ?? ''}`);
     const ai = AI_LINE.exec(line);
-    if (ai) failing.add(`ai:${runner}:${ai[1] ?? ''}`);
+    if (ai) failing.add(`ai:${ai[2] ?? runner}:${ai[1] ?? ''}`);
   }
   return {
     failing: [...failing],
@@ -303,7 +304,12 @@ export function createPipeline(
           errors.push(`scoring failed: ${errorMessage(err)}`);
         }
       }
-      const seen = observeFailures(sourceId, errors, ai.calls + facts.calls, aiRunnerName);
+      const seen = observeFailures(
+        sourceId,
+        errors,
+        ai.calls + merge.calls + facts.calls,
+        aiRunnerName,
+      );
       errors.push(...(await notify(seen.failing, seen.checked)));
       return await finish({
         status: errors.length > 0 ? 'completed_with_errors' : 'completed',

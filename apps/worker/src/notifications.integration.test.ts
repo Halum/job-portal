@@ -64,9 +64,10 @@ describe('digest candidates and merged-away Jobs', () => {
               ? JSON.stringify({ same: true, reason: 'r' })
               : JSON.stringify(assessmentFor(85, { reasons: ['fits'] })),
           ),
-          runner: 'openrouter',
           model: 'vendor/model',
           costUsd: null,
+          runner: 'openrouter',
+          failed: [],
         }),
     };
     const matching = createMatching(handle.db, {

@@ -34,9 +34,10 @@ describe('new tags against real Postgres', () => {
       );
       return Promise.resolve({
         value: parse(text),
-        runner: 'openrouter',
         model: 'vendor/model',
         costUsd: null,
+        runner: 'openrouter',
+        failed: [],
       });
     },
   };
