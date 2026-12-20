@@ -17,6 +17,8 @@ import { createTracker } from '@job-portal/tracker';
 import { createApiServer } from './server';
 
 const TOKEN = 'placeholder-token-for-tests';
+/** Every line the server logs, for the access log test. */
+const lines: string[] = [];
 const tags = (...bankTags: string[]) => ({ meta: { bankTags } });
 
 describe('the Bank page', () => {
@@ -154,7 +156,8 @@ describe('the Bank page', () => {
         fetch: () => Promise.reject(new Error('no network in tests')),
         allowAddBoard: () => Promise.resolve(true),
       },
-      logger: createLogger({ level: 'silent' }),
+      checkDatabase: () => Promise.resolve(),
+      logger: createLogger({ level: 'debug', destination: { write: (l) => lines.push(l) } }),
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${String((server.address() as AddressInfo).port)}`;
@@ -230,6 +233,54 @@ describe('the Bank page', () => {
     expect(group('group:odd_jobs')).toContain('Shared ending');
     expect(group('group:odd_jobs')).not.toContain('Opening');
     expect(group('Other')).toContain('Sign-off');
+  });
+
+  it('logs one http.request line per Bank, health, file and refused request, without names or tokens', async () => {
+    lines.length = 0;
+    await (await fetch(`${base}/bank`)).text();
+    await fetch(`${base}/health`);
+    await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer wrong-secret-value' },
+    });
+    const auth = { authorization: `Bearer ${TOKEN}` };
+    const upload = await fetch(`${base}/files?kind=master_resume&filename=private-name.md`, {
+      method: 'POST',
+      headers: auth,
+      body: '# Resume\n\nSome text',
+    });
+    await fetch(`${base}/files/00000000-0000-4000-8000-00000000abcd`, { headers: auth });
+
+    expect(upload.status).toBe(201);
+    const out = lines
+      .map((l) => JSON.parse(l) as Record<string, unknown>)
+      .filter((l) => l['event'] === 'http.request');
+    expect(out).toEqual([
+      expect.objectContaining({
+        level: 'info',
+        method: 'GET',
+        route: '/bank',
+        status: 200,
+        remoteAddress: expect.stringContaining('127.0.0.1') as string,
+      }),
+      expect.objectContaining({ level: 'debug', method: 'GET', route: '/health', status: 200 }),
+      expect.objectContaining({ level: 'warn', method: 'POST', route: '/mcp', status: 401 }),
+      expect.objectContaining({
+        level: 'info',
+        method: 'POST',
+        route: '/files',
+        status: 201,
+        bytes: 19,
+      }),
+      expect.objectContaining({ level: 'info', method: 'GET', route: '/files/:id', status: 404 }),
+    ]);
+    const ids = out.map((l) => l['requestId']);
+    expect(new Set(ids).size).toBe(5);
+    for (const l of out) expect(l['durationMs']).toEqual(expect.any(Number));
+    const text = lines.join('');
+    expect(text).not.toContain('wrong-secret-value');
+    expect(text).not.toContain(TOKEN);
+    expect(text).not.toContain('private-name');
   });
 
   it('refuses other methods with 405', async () => {

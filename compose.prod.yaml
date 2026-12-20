@@ -7,6 +7,12 @@ x-app: &app
   build: .
   env_file: .env
   restart: unless-stopped
+  # JSON lines on stdout, kept by Docker in rotated files (10 of 20 MB per service), read later by Alloy.
+  logging:
+    driver: json-file
+    options:
+      max-size: 20m
+      max-file: '10'
 
 services:
   api:

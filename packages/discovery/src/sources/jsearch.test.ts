@@ -8,6 +8,7 @@ import {
   type RequestLogEntry,
   type SlotPool,
 } from './jsearch';
+import { createLogger } from '@job-portal/shared';
 
 const load = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
@@ -84,6 +85,37 @@ const build = (
   });
 
 describe('jsearch source', () => {
+  it('logs one source.request line per request with slot, status and count, never the key or the query', async () => {
+    const lines: string[] = [];
+    const logger = createLogger({ destination: { write: (l) => lines.push(l) } });
+    await build({ fetch: fakeFetch(refused(429), ok).fetch, logger }).fetch();
+    const out = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(out).toEqual([
+      expect.objectContaining({
+        level: 'warn',
+        event: 'source.request',
+        api: 'jsearch',
+        keyPosition: 1,
+        status: 429,
+        jobsReturned: 0,
+      }),
+      expect.objectContaining({
+        level: 'info',
+        event: 'source.request',
+        api: 'jsearch',
+        keyPosition: 2,
+        status: 200,
+        jobsReturned: 4,
+        failure: null,
+        durationMs: expect.any(Number) as number,
+      }),
+    ]);
+    const text = lines.join('');
+    expect(text).not.toContain('test-key');
+    expect(text).not.toContain('koch');
+    expect(text).not.toContain('Musterstadt');
+  });
+
   describe('normalisation', () => {
     it('reads every recorded result and reports the one without a job id', async () => {
       const { fetch } = fakeFetch(ok);

@@ -13,12 +13,17 @@ export const AI_ERROR_CLASSES = [
 ] as const;
 export type AiErrorClass = (typeof AI_ERROR_CLASSES)[number];
 
+/** Characters of an unusable answer kept for the log (fit_score and ai_merge only). */
+export const SNIPPET_CHARS = 200;
+
 /** A failed AI call. The message never holds the prompt or a key, so it is safe to store and show. */
 export class AiError extends Error {
   override name = 'AiError';
   constructor(
     readonly errorClass: AiErrorClass,
     message: string,
+    /** Start of an unusable answer, raised by the runner itself; logged only for features whose answers hold public job data. */
+    readonly snippet?: string,
   ) {
     super(message);
   }

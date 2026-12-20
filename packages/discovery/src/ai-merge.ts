@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import { AiError, isRunnerWide, type Ai } from '@job-portal/ai';
 import type { Db } from '@job-portal/db';
+import { withLogContext } from '@job-portal/shared';
 import {
   mergeSubject,
   type Review,
@@ -304,11 +305,14 @@ export function createAiMerge(db: Db, deps: AiMergeDeps): AiMerge {
             result.calls += 1;
             let out;
             try {
-              out = await ai.run(
-                userId,
-                AI_MERGE_FEATURE,
-                buildPrompt(facts(pair.a), facts(pair.b)),
-                parseMergeAnswer,
+              // The pair reaches the ai.call log line through the log context.
+              out = await withLogContext({ jobId: pair.a, otherJobId: pair.b }, () =>
+                ai.run(
+                  userId,
+                  AI_MERGE_FEATURE,
+                  buildPrompt(facts(pair.a), facts(pair.b)),
+                  parseMergeAnswer,
+                ),
               );
             } catch (err) {
               const cls = err instanceof AiError ? err.errorClass : 'request';

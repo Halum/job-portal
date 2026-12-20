@@ -39,7 +39,7 @@ const refusal = (message: string) => ({
 const SAFE = [DiscoveryError, BoardsError, BoardFetchError, RateLimitError];
 const fail = (err: unknown, fallback: string, logger: Logger) => {
   if (err instanceof Error && SAFE.some((c) => err instanceof c)) return refusal(err.message);
-  logger.error({ err }, fallback);
+  logger.error({ event: 'tool.error', err }, fallback);
   return refusal(fallback);
 };
 
@@ -118,7 +118,7 @@ export function registerBoardTools(
             return refusal(`${board.ats} board ${board.token}: ${err.message}`);
           }
           if (err instanceof RateLimitError) throw err;
-          logger.warn({ err }, 'add_board verification fetch failed');
+          logger.warn({ event: 'board.verify_failed', err }, 'add_board verification fetch failed');
           return refusal(`${board.ats} board ${board.token} could not be fetched`);
         }
         // ponytail: the ATS gives no company name for Lever and Ashby, so the board id stands in for it

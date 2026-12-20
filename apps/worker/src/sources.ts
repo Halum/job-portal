@@ -15,6 +15,7 @@ import {
   type Source,
 } from '@job-portal/discovery';
 import type { Matching } from '@job-portal/matching';
+import type { Logger } from '@job-portal/shared';
 import type { ScheduledSource } from './worker';
 
 /**
@@ -34,6 +35,8 @@ export function buildSources(
     requestLog: RequestLog;
     /** Replaces the network for the Bundesagentur, bambase and JSearch requests (tests and dry runs). */
     directFetch?: typeof fetch;
+    /** Gets the JSearch source.request lines. */
+    logger?: Logger;
   },
 ): { sources: Source[]; scheduled: ScheduledSource[]; jsearchStats: (() => JsearchStats) | null } {
   const sources: Source[] = [];
@@ -63,6 +66,7 @@ export function buildSources(
       country: jsearch.country,
       language: jsearch.language,
       queries: () => deps.matching.textQueries(deps.userId),
+      ...(deps.logger ? { logger: deps.logger } : {}),
       ...(deps.directFetch ? { fetch: deps.directFetch } : {}),
     });
     sources.push(source);

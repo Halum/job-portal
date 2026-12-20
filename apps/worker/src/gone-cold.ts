@@ -30,7 +30,7 @@ export function createGoneColdCheck(deps: {
       if (days === null) return 0;
       const moves = await tracker.goneCold(user.id, { days, timezone: user.timezone });
       if (moves.length === 0) return 0;
-      log.info({ moved: moves.length, days }, 'jobs went gone cold');
+      log.info({ event: 'gone_cold.moved', moved: moves.length, days }, 'jobs went gone cold');
       if (notifications === null) return moves.length;
       const lines: string[] = [];
       for (const move of moves) {
@@ -40,13 +40,16 @@ export function createGoneColdCheck(deps: {
           const at = job.company === null ? '' : ` at ${job.company}`;
           lines.push(`Gone cold: ${job.title}${at}, ${String(move.daysSilent)} days silent`);
         } catch (err) {
-          log.error({ err, jobId: move.jobId }, 'gone cold line not built');
+          log.error(
+            { event: 'gone_cold.error', err, jobId: move.jobId },
+            'gone cold line not built',
+          );
         }
       }
       try {
         await notifications.sendLines(user.id, lines);
       } catch (err) {
-        log.error({ err }, 'gone cold lines not sent');
+        log.error({ event: 'gone_cold.error', err }, 'gone cold lines not sent');
       }
       return moves.length;
     },

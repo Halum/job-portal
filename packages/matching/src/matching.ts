@@ -14,6 +14,7 @@ import {
 } from 'drizzle-orm';
 import { AiError, isRunnerWide, type Ai } from '@job-portal/ai';
 import type { Db } from '@job-portal/db';
+import { withLogContext } from '@job-portal/shared';
 import { fitRejectionSubject, type Review, type ReviewDecision } from '@job-portal/review';
 import {
   applyPatch,
@@ -701,11 +702,10 @@ export function createMatching(
             result.calls += 1;
             let assessed;
             try {
-              assessed = await ai.run(
-                userId,
-                'fit_score',
-                buildPrompt(criteria, job),
-                parseAssessment,
+              // The Job and Target reach the ai.call log line through the log context.
+              assessed = await withLogContext(
+                { jobId: picked.jobId, targetId: picked.targetId },
+                () => ai.run(userId, 'fit_score', buildPrompt(criteria, job), parseAssessment),
               );
             } catch (err) {
               const cls = err instanceof AiError ? err.errorClass : 'request';

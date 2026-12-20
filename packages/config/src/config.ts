@@ -399,3 +399,21 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
           },
   };
 }
+
+/**
+ * Values the logger scrubs from every line: keys, tokens, URLs that carry credentials or are secret
+ * themselves, and the owner's email. The logger ignores values under 8 characters.
+ */
+export function secretValues(config: Config): string[] {
+  const { ai, gmail, notifications, sources } = config;
+  return [
+    config.databaseUrl,
+    config.redisUrl,
+    config.mcpBearerToken,
+    config.seedUserEmail,
+    ...(ai && ai.runner !== 'claude' ? [ai.apiKey] : []),
+    ...(sources.jsearch?.apiKeys ?? []),
+    ...(gmail ? [gmail.clientId, gmail.clientSecret, gmail.refreshToken] : []),
+    ...(notifications ? [notifications.webhookUrl, notifications.topicId] : []),
+  ];
+}

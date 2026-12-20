@@ -394,7 +394,10 @@ export function createMail(db: Db, deps: MailDeps): Mail {
     // stays put, so the next poll retries what failed. Only a refused token stops it.
     const failed = (what: string, err: unknown): void => {
       if (err instanceof GmailAuthError) throw err;
-      log.warn({ err }, `Gmail ${what} failed; the poll goes on and retries it next time`);
+      log.warn(
+        { event: 'mail.read_failed', err },
+        `Gmail ${what} failed; the poll goes on and retries it next time`,
+      );
       run.complete = false;
     };
     /** Counts a failed read; after MAX_READ_FAILURES the mail gets a 'failed' ledger row so it stops holding the cursor. */
@@ -409,7 +412,7 @@ export function createMail(db: Db, deps: MailDeps): Mail {
         .returning({ failures: readFailures.failures });
       if ((row?.failures ?? 0) < (deps.maxReadFailures ?? MAX_READ_FAILURES)) return false;
       log.warn(
-        { messageId },
+        { event: 'mail.given_up', messageId },
         'Gmail never served this mail: given up, it is kept in the ledger as failed',
       );
       await db.transaction(async (tx) => {
@@ -447,7 +450,10 @@ export function createMail(db: Db, deps: MailDeps): Mail {
         // The token works: close the failure type if it was open.
         if (first) {
           await notify?.setFailure(userId, GMAIL_TOKEN, false).catch((err: unknown) => {
-            log.warn({ err }, 'could not close the gmail_token failure');
+            log.warn(
+              { event: 'mail.alert_failed', err },
+              'could not close the gmail_token failure',
+            );
           });
         }
         for (const id of page.ids) listed.add(id);
@@ -461,12 +467,18 @@ export function createMail(db: Db, deps: MailDeps): Mail {
             break;
           } catch (err) {
             if (err instanceof GmailAuthError) throw err;
-            log.warn({ err }, 'Gmail read failed while walking the window; trying the next id');
+            log.warn(
+              { event: 'mail.read_failed', err },
+              'Gmail read failed while walking the window; trying the next id',
+            );
           }
         }
         if (next === null || (before !== undefined && next >= before)) {
           // ponytail: more than a list of mails in one second cannot be walked further; retried next poll.
-          log.warn('the Gmail window cannot be walked further: set GMAIL_START_DATE later');
+          log.warn(
+            { event: 'mail.window_stuck' },
+            'the Gmail window cannot be walked further: set GMAIL_START_DATE later',
+          );
           run.complete = false;
           break;
         }
@@ -486,7 +498,10 @@ export function createMail(db: Db, deps: MailDeps): Mail {
       out.seen += fresh.length;
       for (const id of fresh) {
         if (!(await renew(userId, token))) {
-          log.warn('mail poll lost its lease to another worker and stops');
+          log.warn(
+            { event: 'mail.lease_lost' },
+            'mail poll lost its lease to another worker and stops',
+          );
           run.complete = false;
           break;
         }
@@ -495,7 +510,10 @@ export function createMail(db: Db, deps: MailDeps): Mail {
           m = await client.get(id);
         } catch (err) {
           if (err instanceof GmailAuthError) throw err;
-          log.warn({ err }, 'Gmail read failed; the poll goes on and retries it next time');
+          log.warn(
+            { event: 'mail.read_failed', err },
+            'Gmail read failed; the poll goes on and retries it next time',
+          );
           // Only an error that asking again cannot fix counts; an outage or quota never gives a mail up.
           const permanent = err instanceof GmailError && err.permanent;
           if (!permanent || !(await giveUpOnBadMail(userId, id))) run.complete = false;
@@ -516,22 +534,31 @@ export function createMail(db: Db, deps: MailDeps): Mail {
     } catch (err) {
       if (err instanceof GmailAuthError) {
         out.status = 'auth_error';
-        log.error('Gmail refused the token: sign in again');
+        log.error({ event: 'mail.auth_error' }, 'Gmail refused the token: sign in again');
         await notify?.setFailure(userId, GMAIL_TOKEN, true).catch((e: unknown) => {
-          log.warn({ err: e }, 'could not open the gmail_token failure');
+          log.warn(
+            { event: 'mail.alert_failed', err: e },
+            'could not open the gmail_token failure',
+          );
         });
       } else if (err instanceof GmailError) {
         out.status = 'error';
-        log.warn({ reason: err.message }, 'Gmail poll failed, retrying next time');
+        log.warn(
+          { event: 'mail.error', reason: err.message },
+          'Gmail poll failed, retrying next time',
+        );
       } else if (err instanceof AiError) {
         // The runner itself is down or refusing: every further call would fail too.
         out.status = 'error';
-        log.error({ errorClass: err.errorClass }, 'mail classification stopped: AI runner failing');
+        log.error(
+          { event: 'mail.ai_failing', errorClass: err.errorClass },
+          'mail classification stopped: AI runner failing',
+        );
       } else throw err;
     }
     if (lines.length > 0) {
       await notify?.sendLines(userId, lines).catch((err: unknown) => {
-        log.warn({ err }, 'could not send Gmail status lines');
+        log.warn({ event: 'notify.send_failed', err }, 'could not send Gmail status lines');
       });
     }
     return out;
@@ -540,7 +567,10 @@ export function createMail(db: Db, deps: MailDeps): Mail {
   return {
     async poll(userId) {
       if (!gmail || !ai) {
-        log.info('mail poll skipped: Gmail or the AI runner is not configured');
+        log.info(
+          { event: 'feature.skipped', feature: 'mail' },
+          'mail poll skipped: Gmail or the AI runner is not configured',
+        );
         return zero('skipped');
       }
       const lease = await acquire(userId);

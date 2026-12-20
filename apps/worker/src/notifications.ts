@@ -23,7 +23,10 @@ export function buildNotifications(
   },
 ): Notifications | null {
   if (config === null) {
-    deps.log.info('no webhook configured: digests and failure alerts are skipped');
+    deps.log.info(
+      { event: 'feature.skipped', feature: 'notifications' },
+      'no webhook configured: digests and failure alerts are skipped',
+    );
     return null;
   }
   return createNotifications(db, {
