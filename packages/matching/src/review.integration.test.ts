@@ -139,6 +139,71 @@ describe('AI fit rejections become Review items', () => {
     expect((await pending()).filter((i) => i.subject.targetId === id)).toEqual([]);
   });
 
+  it('a Global defaults rematch raises no item, even when it moves a pair below the threshold', async () => {
+    jobs = [job(6)];
+    lowFor = () => true;
+    await matching.updateGlobalDefaults(USER, { alertThreshold: 0 });
+    const id = await target();
+    await matching.classify(USER);
+    expect((await pending()).filter((i) => i.subject.targetId === id)).toEqual([]);
+    // Back to the default threshold (70): the pair scores 65 now, below it.
+    await matching.updateGlobalDefaults(USER, { alertThreshold: null });
+    expect((await matching.listScores(USER, J(6))).find((s) => s.targetId === id)).toMatchObject({
+      score: 65,
+      tagged: false,
+    });
+    expect((await pending()).filter((i) => i.subject.targetId === id)).toEqual([]);
+  });
+
+  it('a run over an already classified Job that scores below the threshold raises no item', async () => {
+    jobs = [job(7)];
+    lowFor = () => true;
+    await matching.classify(OTHER); // no Target yet: the facts are stored, nothing is matched
+    jobs = [];
+    const id = (
+      await matching.upsertTarget(OTHER, { name: 'run', criteria: { roleFamilies: ['backend'] } })
+    ).id;
+    jobs = [job(7)];
+    // The Job comes back through a new Posting and becomes a candidate in a plain run.
+    expect(await matching.run(OTHER, [J(7)])).toEqual({ candidates: 1, scored: 1, tagged: 0 });
+    expect((await pending(OTHER)).filter((i) => i.subject.targetId === id)).toEqual([]);
+  });
+
+  it('a Job classified by a pass whose matching failed is matched by the next pass, raising no item', async () => {
+    jobs = [job(8)];
+    lowFor = () => true;
+    const id = (
+      await matching.upsertTarget(OTHER, { name: 'heal', criteria: { roleFamilies: ['backend'] } })
+    ).id;
+    const broken = createMatching(handle.db, {
+      loadJobs: (_u, ids) =>
+        Promise.resolve(jobs.filter((j) => ids === undefined || ids.includes(j.id))),
+      ai,
+      review: { ...review, create: () => Promise.reject(new Error('review down')) },
+      defaultAlertThreshold: 70,
+    });
+    // The facts commit per Job, then matching throws while raising the item.
+    await expect(broken.classify(OTHER)).rejects.toThrow('review down');
+    expect((await matching.listDrops(OTHER, { jobId: J(8) })).map((d) => d.reason)).toEqual([
+      'awaiting_facts',
+    ]);
+    // Nothing is left to classify, but the next pass matches the stuck Job for every active Target (this one
+    // and the Target of the test before, whose transaction rolled back too).
+    expect(await matching.classify(OTHER)).toMatchObject({
+      classified: 0,
+      calls: 0,
+      candidates: 2,
+      scored: 2,
+      tagged: 0,
+      rejections: 0,
+    });
+    expect(await matching.listDrops(OTHER, { jobId: J(8) })).toEqual([]);
+    expect((await matching.listScores(OTHER, J(8))).find((s) => s.targetId === id)).toMatchObject({
+      score: 65,
+    });
+    expect((await pending(OTHER)).filter((i) => i.subject.targetId === id)).toEqual([]);
+  });
+
   describe('applying a decided item', () => {
     const rejected = async (num: number) => {
       jobs = [job(num)];

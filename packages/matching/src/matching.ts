@@ -778,6 +778,39 @@ export function createMatching(
           )
           .onConflictDoNothing();
       }
+      // Jobs classified by an earlier pass whose matching never ran (it threw, or the worker stopped between the
+      // commits and the match) still carry awaiting_facts: match them first, raising no Review item.
+      const stuck = (
+        await db
+          .selectDistinct({ jobId: drops.jobId })
+          .from(drops)
+          .innerJoin(
+            jobFacts,
+            and(eq(jobFacts.userId, drops.userId), eq(jobFacts.jobId, drops.jobId)),
+          )
+          .where(
+            and(
+              eq(drops.userId, userId),
+              eq(drops.reason, 'awaiting_facts'),
+              isNotNull(jobFacts.facts),
+            ),
+          )
+      ).flatMap(({ jobId }) => byId.get(jobId) ?? []);
+      if (stuck.length > 0) {
+        const healed = await matchActive(
+          userId,
+          { jobs: stuck, applied: [] },
+          await factsOf(
+            db,
+            userId,
+            stuck.map((j) => j.id),
+          ),
+          false,
+        );
+        result.candidates += healed.candidates;
+        result.scored += healed.scored;
+        result.tagged += healed.tagged;
+      }
       const ids = [...byId.keys()];
       const seen: string[] = [];
       const classifiedIds: string[] = [];
@@ -864,9 +897,9 @@ export function createMatching(
           await factsOf(db, userId, classifiedIds),
           true,
         );
-        result.candidates = matched.candidates;
-        result.scored = matched.scored;
-        result.tagged = matched.tagged;
+        result.candidates += matched.candidates;
+        result.scored += matched.scored;
+        result.tagged += matched.tagged;
         result.rejections = matched.rejections;
       }
       return result;
