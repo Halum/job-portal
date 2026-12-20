@@ -7,13 +7,26 @@ export * from './filters';
 export * from './matching';
 export {
   CEFR,
+  EMPLOYMENT_TYPES,
+  IN_GERMANY,
   LANGUAGE_CAP,
+  ROLE_MATCHES,
+  SENIORITIES,
+  WORK_MODES,
+  MAX_POSTING_CHARS,
+  WEIGHTS,
   assessmentSchema,
   buildPrompt,
+  detectPostingLanguage,
   judgeLanguage,
   parseAssessment,
+  postingDescription,
+  scoreAssessment,
   type Assessment,
   type LanguageRequirement,
+  type PostingLanguage,
+  type ScoreFacts,
+  type ScoreOutcome,
 } from './scoring';
 export { createPlaceTable, germanPlaces, distanceKm, type Place, type PlaceTable } from './places';
 

@@ -14,6 +14,11 @@ import {
   criteriaPatchSchema,
   criteriaSchema,
   DROP_REASONS,
+  EMPLOYMENT_TYPES,
+  IN_GERMANY,
+  ROLE_MATCHES,
+  SENIORITIES,
+  WORK_MODES,
   type Matching,
 } from '@job-portal/matching';
 import { RUN_STATUSES, type Pipeline } from '@job-portal/pipeline';
@@ -132,6 +137,25 @@ const scoreSchema = z.object({
     .nullable()
     .describe(
       'Judged in code against the Target language ability; null when the Target sets none.',
+    ),
+  facts: z
+    .object({
+      roleMatch: z.enum(ROLE_MATCHES),
+      seniority: z.enum(SENIORITIES),
+      employmentType: z.enum(EMPLOYMENT_TYPES),
+      workMode: z.enum(WORK_MODES),
+      inGermany: z.enum(IN_GERMANY),
+      yearsRequired: z.number().nullable(),
+      postingLanguage: z.enum(['de', 'en', 'unknown']),
+      germanImplied: z
+        .boolean()
+        .describe(
+          'The posting is in German and named no German requirement, so German B2 was assumed.',
+        ),
+    })
+    .nullable()
+    .describe(
+      'The facts the AI extracted that the score is computed from (role match, Germany, work mode), plus seniority, employment type and years shown only; null while unscored or for older scores.',
     ),
   tagged: z.boolean().describe('Scored at or above the alert threshold.'),
 });

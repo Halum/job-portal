@@ -2,7 +2,14 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { AiError, type Ai } from '@job-portal/ai';
-import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
+import {
+  createMatching,
+  matchingMigrations,
+  type LanguageRequirement,
+  type MatchableJob,
+  type Matching,
+} from './index';
+import { assessmentFor } from './testing';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const J = (n: number): string => `00000000-0000-4000-8000-0000000002${String(n).padStart(2, '0')}`;
@@ -15,8 +22,8 @@ const job = (n: number, over: Partial<MatchableJob> = {}): MatchableJob => ({
   recency: new Date(2026, 0, n),
   ...over,
 });
-const answer = (score: number, languages: unknown[] = []): string =>
-  JSON.stringify({ score, reasons: ['r'], redFlags: [], languages });
+const answer = (score: number, languages: LanguageRequirement[] = []): string =>
+  JSON.stringify(assessmentFor(score, { languages }));
 
 describe('fit scoring against real Postgres', () => {
   let container: StartedPostgreSqlContainer;
@@ -70,24 +77,24 @@ describe('fit scoring against real Postgres', () => {
   const reset = (): void => {
     prompts = [];
     cost = 0.01;
-    respond = () => answer(80);
+    respond = () => answer(85);
   };
 
   it('scores each candidate of a Target, tags at or above the threshold and keeps the rest as a stored score', async () => {
     reset();
     jobs = [job(1), job(2)];
-    respond = (p) => (p.includes('Alpha role 1') ? answer(70) : answer(69));
+    respond = (p) => (p.includes('Alpha role 1') ? answer(75) : answer(60));
     const id = await target();
     const result = await matching.score(USER);
     expect(result).toMatchObject({ scored: 2, tagged: 1, calls: 2, errors: [] });
     expect(result.costUsd).toBeCloseTo(0.02);
     expect(await scoreOf(J(1), id)).toMatchObject({
-      score: 70,
+      score: 75,
       tagged: true,
       reasons: ['r'],
       redFlags: [],
     });
-    expect(await scoreOf(J(2), id)).toMatchObject({ score: 69, tagged: false });
+    expect(await scoreOf(J(2), id)).toMatchObject({ score: 60, tagged: false });
     // Scored pairs are not scored again.
     prompts = [];
     expect(await matching.score(USER)).toMatchObject({ scored: 0, calls: 0 });
@@ -97,8 +104,8 @@ describe('fit scoring against real Postgres', () => {
   it('the Target threshold, then the Global default, then the configured default decides the tag; 0 is a real threshold', async () => {
     reset();
     jobs = [job(3)];
-    respond = () => answer(10);
-    const strict = await target({ alertThreshold: 11 });
+    respond = () => answer(15);
+    const strict = await target({ alertThreshold: 16 });
     const zero = await target({ alertThreshold: 0 });
     await matching.score(USER);
     expect((await scoreOf(J(3), strict))?.tagged).toBe(false);
@@ -141,7 +148,7 @@ describe('fit scoring against real Postgres', () => {
     reset();
     jobs = [job(4)];
     respond = () =>
-      answer(95, [
+      answer(100, [
         { language: 'de', required: 'required', level: 'B2', phrase: 'fliessend Deutsch' },
       ]);
     const cannot = await target({ languageAbility: ['de:A2'] });
@@ -154,11 +161,64 @@ describe('fit scoring against real Postgres', () => {
       languageMet: false,
     });
     expect((await scoreOf(J(4), cannot))?.redFlags.join(' ')).toContain('de:B2');
-    expect(await scoreOf(J(4), can)).toMatchObject({ score: 95, tagged: true, languageMet: true });
-    expect(await scoreOf(J(4), unknown)).toMatchObject({ score: 95, languageMet: null });
+    expect(await scoreOf(J(4), can)).toMatchObject({ score: 100, tagged: true, languageMet: true });
+    expect(await scoreOf(J(4), unknown)).toMatchObject({ score: 100, languageMet: null });
     expect((await scoreOf(J(4), cannot))?.languages).toEqual([
       { language: 'de', required: 'required', level: 'B2', phrase: 'fliessend Deutsch' },
     ]);
+  });
+
+  it('computes the score from the extracted facts and stores them, with German implied by a German description', async () => {
+    reset();
+    const german =
+      'Wir suchen ab sofort eine Fachkraft für unser Team. Du bist zuverlässig und hast Freude an der Arbeit mit uns.';
+    jobs = [
+      job(16, {
+        raw: {
+          job_id: 'id-not-sent',
+          job_apply_link: 'https://x.example.invalid',
+          job_description: german,
+        },
+      }),
+    ];
+    respond = () =>
+      JSON.stringify({
+        roleMatch: 'related',
+        seniority: 'senior',
+        employmentType: 'part_time',
+        workMode: 'remote',
+        inGermany: 'unknown',
+        yearsRequired: 3,
+        reasons: ['close role'],
+        redFlags: [],
+        languages: [],
+      });
+    const english = await target({ languageAbility: ['en:C1'] });
+    const noRemote = await target({ remoteAllowed: false });
+    await matching.score(USER);
+    expect(prompts[0]).toContain('Wir suchen ab sofort');
+    expect(prompts[0]).not.toContain('id-not-sent');
+    expect(prompts[0]).not.toContain('example.invalid');
+    const capped = await scoreOf(J(16), english);
+    // related 35 + Germany unknown 10 + any mode 15 = 60, capped at 20 by the implied German B2.
+    expect(capped).toMatchObject({
+      score: 20,
+      languageMet: false,
+      languages: [{ language: 'de', required: 'required', level: 'B2', phrase: null }],
+      facts: {
+        roleMatch: 'related',
+        seniority: 'senior',
+        employmentType: 'part_time',
+        workMode: 'remote',
+        inGermany: 'unknown',
+        yearsRequired: 3,
+        postingLanguage: 'de',
+        germanImplied: true,
+      },
+    });
+    expect(capped?.redFlags.join(' ')).toContain('German implied');
+    // Remote does not fit a Target that does not want it: 35 + 10, no work mode points.
+    expect(await scoreOf(J(16), noRemote)).toMatchObject({ score: 45, languageMet: null });
   });
 
   it('a failed call leaves the pair unscored, is an error line with its class, and the next pass retries it', async () => {
@@ -167,17 +227,17 @@ describe('fit scoring against real Postgres', () => {
     const id = await target();
     respond = (p) => {
       if (p.includes('Alpha role 5')) throw new AiError('rate_limit', 'slow down');
-      return answer(90);
+      return answer(100);
     };
     const first = await matching.score(USER);
     expect(first).toMatchObject({ scored: 1, tagged: 1, calls: 2 });
     expect(first.errors).toHaveLength(1);
     expect(first.errors[0]).toContain('rate_limit');
     expect((await scoreOf(J(5), id))?.score).toBeNull();
-    expect((await scoreOf(J(6), id))?.score).toBe(90);
-    respond = () => answer(55);
+    expect((await scoreOf(J(6), id))?.score).toBe(100);
+    respond = () => answer(50);
     expect(await matching.score(USER)).toMatchObject({ scored: 1, errors: [] });
-    expect((await scoreOf(J(5), id))?.score).toBe(55);
+    expect((await scoreOf(J(5), id))?.score).toBe(50);
   });
 
   it('scores the oldest candidate first', async () => {
@@ -257,26 +317,26 @@ describe('fit scoring against real Postgres', () => {
     prompts = [];
     await matching.score(USER);
     expect(prompts).toEqual([]);
-    expect((await scoreOf(J(40), id))?.score).toBe(80);
+    expect((await scoreOf(J(40), id))?.score).toBe(85);
   });
 
   it('shows per-Target scores with the unknown-location flag, and filters ids by minimum score', async () => {
     reset();
     jobs = [job(50, { location: 'Atlantis' }), job(51)];
-    respond = (p) => (p.includes('role 50') ? answer(90) : answer(40));
+    respond = (p) => (p.includes('role 50') ? answer(85) : answer(40));
     const id = await target({ locations: ['Köln'], radiusKm: 10 });
     await matching.score(USER);
     const forJob = (await matching.listScores(USER, J(50))).find((s) => s.targetId === id);
-    expect(forJob).toMatchObject({ score: 90, tagged: true, unknownLocation: true });
+    expect(forJob).toMatchObject({ score: 85, tagged: true, unknownLocation: true });
     expect((await matching.listScores(USER, J(51))).find((s) => s.targetId === id)).toMatchObject({
       unknownLocation: false,
     });
-    expect(await matching.listJobIds(USER, { targetId: id, minScore: 90 })).toEqual([J(50)]);
+    expect(await matching.listJobIds(USER, { targetId: id, minScore: 85 })).toEqual([J(50)]);
     expect((await matching.listJobIds(USER, { targetId: id, minScore: 0 })).sort()).toEqual([
       J(50),
       J(51),
     ]);
-    expect(await matching.listJobIds(USER, { targetId: id, minScore: 91 })).toEqual([]);
+    expect(await matching.listJobIds(USER, { targetId: id, minScore: 86 })).toEqual([]);
     expect((await matching.listJobIds(USER, { targetId: id })).sort()).toEqual([J(50), J(51)]);
   });
 
@@ -316,13 +376,13 @@ describe('fit scoring against real Postgres', () => {
     await matching.run(USER, [J(83), J(84)]);
     respond = (p) => {
       if (p.includes('poison')) throw new AiError('bad_output', 'not json');
-      return answer(90);
+      return answer(100);
     };
     // Three bad pairs in a row are per-pair failures, so the pass goes on and scores the good ones.
     const first = await matching.score(USER);
     expect(first).toMatchObject({ scored: 2, calls: 5 });
     expect(first.errors).toHaveLength(3);
-    expect((await scoreOf(J(83), id))?.score).toBe(90);
+    expect((await scoreOf(J(83), id))?.score).toBe(100);
     expect((await scoreOf(J(81), id))?.score).toBeNull();
     // A newer pair goes before the ones that already failed (fewest attempts first).
     jobs = [...jobs, job(85, { title: 'Zeta good 85' })];
@@ -344,7 +404,7 @@ describe('fit scoring against real Postgres', () => {
     expect(await capped.score(USER)).toMatchObject({ scored: 1, calls: 1 });
     expect(await capped.score(USER)).toMatchObject({ scored: 0, calls: 0 });
     expect(new Set(prompts).size).toBe(5);
-    expect((await scoreOf(J(94), id))?.score).toBe(80);
+    expect((await scoreOf(J(94), id))?.score).toBe(85);
   });
 
   it("another user's Jobs and scores are invisible, and their scoring pass touches nothing of ours", async () => {

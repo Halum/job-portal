@@ -11,6 +11,7 @@ import { createApiServer } from '@job-portal/api';
 import { loadConfig } from '@job-portal/config';
 import { createLogger } from '@job-portal/shared';
 import { createFakeGmail, type FakeGmail } from '@job-portal/mail/testing';
+import { assessmentFor } from '@job-portal/matching/testing';
 import { CAREER_EDIT_REASONS, CAREER_ITEM_KINDS, MASTER_KINDS } from '@job-portal/documents';
 import { composeApp, type App } from './compose';
 import { startWorker, type WorkerHandle } from './worker';
@@ -115,15 +116,12 @@ describe('worker cycle through the real MCP endpoint', () => {
   let appliedJobId = '';
 
   const aiAnswer = (prompt: string): object => {
-    if (prompt.includes('You rate how well')) {
+    if (prompt.includes('You extract facts from a job posting')) {
       // Koch fits, the merged "Beispiel Stelle 1" does not.
       const fits = prompt.includes('Koch (m/w/d)');
-      return {
-        score: fits ? 85 : 30,
+      return assessmentFor(fits ? 85 : 25, {
         reasons: [fits ? 'kitchen role' : 'unrelated role'],
-        redFlags: [],
-        languages: [],
-      };
+      });
     }
     if (prompt.includes('You sort a reply')) {
       return { kind: 'rejection', jobId: appliedJobId, confidence: 'high', summary: 'A refusal.' };
@@ -333,10 +331,10 @@ describe('worker cycle through the real MCP endpoint', () => {
       kind: 'ai_fit_rejection',
     });
     expect(items).toHaveLength(1);
-    expect(items[0]?.score).toBe(30);
+    expect(items[0]?.score).toBe(25);
     await call('decide_review', { id: items[0]?.id, decision: 'disagree' });
     const detail = await call<{ job: JobOut }>('get_job', { jobId: merged?.id });
-    expect(detail.job.scores[0]).toMatchObject({ score: 30, tagged: true });
+    expect(detail.job.scores[0]).toMatchObject({ score: 25, tagged: true });
     const tagged = await call<{ jobs: JobOut[] }>('list_jobs', {
       targetId: target?.id,
       tagged: true,

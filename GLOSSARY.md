@@ -21,7 +21,9 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Candidate**: a Job that passed a Target's hard filters and prerank in a Run (table `matching.candidates`); the AI scoring ticket tags Jobs on top of it.
 - **Prerank**: the keyword score per Target that keeps only the top prerank_top_n Postings for the AI.
 - **Drop reason**: why a Job did not become a Candidate of a Target, the first check that dropped it, in the order Matching applies them: already_applied, exclusion_word, blocked_company, remote_not_allowed, too_far, no_keyword_match, below_top_n. below_top_n is a cut within the Jobs evaluated together (the new Jobs of one run, or every stored Job on a rematch). Stored with a short detail (the word, the entry, the distance, the prerank score with the score of the last Job kept) in table `matching.drops`, replaced the way Candidates are. An unresolved place is never a Drop reason: it passes with its unknown-location flag.
-- **Fit score**: the AI's 0 to 100 rating of a Job against one Target, with reasons and red flags.
+- **Fit score**: the 0 to 100 rating of a Job against one Target, computed in code from the Score facts with fixed weights and the language cap, with the AI's reasons and red flags.
+- **Score facts**: the closed choices the AI extracts from a posting for the Fit score (role match, seniority, employment type, work mode, in Germany, years required), stored with the Posting language and whether German was implied.
+- **Posting language**: de, en or unknown, read in code from common words of the description. A German posting that names no German requirement implies German at B2.
 - **AI runner**: the one interface for calling an AI, with a chat completions implementation (OpenRouter or Token Harbor) and a `claude -p` implementation.
 - **AI call log**: one row per AI call (runner, model, feature, tokens, cost where reported, duration, outcome, error class), table `ai.calls`; its totals show in `get_run_history`.
 - **Tag**: a Job scored at or above the alert threshold its Target uses now; derived from the stored score on every read, never stored.
