@@ -50,7 +50,7 @@ export interface AiResult {
 /** The one interface behind every AI call: a prompt in, text out, or an AiError. */
 export interface AiRunner {
   /** Which implementation this is, for the call log. */
-  readonly name: 'openrouter' | 'claude';
+  readonly name: 'openrouter' | 'tokenharbor' | 'claude';
   /** The configured model, for the log of a call that failed before an answer named one. */
   readonly model: string;
   complete: (prompt: string) => Promise<AiResult>;

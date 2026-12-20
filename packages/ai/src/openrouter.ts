@@ -1,7 +1,15 @@
 import { z } from 'zod';
 import { AiError, type AiErrorClass, type AiResult, type AiRunner } from './runner';
 
+/** The providers that speak OpenAI's chat completions API, each with its label and address. */
+const PROVIDERS = {
+  openrouter: { label: 'OpenRouter', baseUrl: 'https://openrouter.ai/api/v1' },
+  tokenharbor: { label: 'Token Harbor', baseUrl: 'https://tokenharbor.ai/v1' },
+} as const;
+
 export interface OpenRouterOptions {
+  /** Which chat completions provider this is; default openrouter. */
+  name?: keyof typeof PROVIDERS;
   /** Secret: from env only. */
   apiKey: string;
   model: string;
@@ -10,7 +18,6 @@ export interface OpenRouterOptions {
   fetch?: typeof fetch;
 }
 
-const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 const DEFAULT_TIMEOUT_MS = 90_000;
 
 const responseSchema = z.object({
@@ -32,16 +39,18 @@ const classOf = (status: number): AiErrorClass => {
   return status >= 500 ? 'provider' : 'request';
 };
 
-/** OpenRouter's chat completions API over plain HTTP. */
+/** A chat completions API (OpenRouter or Token Harbor) over plain HTTP. */
 export function createOpenRouterRunner({
+  name = 'openrouter',
   apiKey,
   model,
-  baseUrl = DEFAULT_BASE_URL,
+  baseUrl = PROVIDERS[name].baseUrl,
   timeoutMs = DEFAULT_TIMEOUT_MS,
   fetch: doFetch = fetch,
 }: OpenRouterOptions): AiRunner {
+  const { label } = PROVIDERS[name];
   return {
-    name: 'openrouter',
+    name,
     model,
     async complete(prompt): Promise<AiResult> {
       let res: Response;
@@ -60,16 +69,16 @@ export function createOpenRouterRunner({
         );
       }
       if (!res.ok)
-        throw new AiError(classOf(res.status), `OpenRouter answered HTTP ${String(res.status)}`);
+        throw new AiError(classOf(res.status), `${label} answered HTTP ${String(res.status)}`);
       let parsed: z.infer<typeof responseSchema>;
       try {
         parsed = responseSchema.parse(await res.json());
       } catch {
-        throw new AiError('bad_output', 'OpenRouter answer has an unexpected shape');
+        throw new AiError('bad_output', `${label} answer has an unexpected shape`);
       }
       const text = parsed.choices[0]?.message.content;
       if (text === undefined || text === null || text === '') {
-        throw new AiError('bad_output', 'OpenRouter answer has no text');
+        throw new AiError('bad_output', `${label} answer has no text`);
       }
       return {
         text,

@@ -285,6 +285,30 @@ describe('loadConfig', () => {
       });
     });
 
+    it('reads the Token Harbor runner with its key and model', () => {
+      const env = {
+        ...valid,
+        AI_RUNNER: 'tokenharbor',
+        TOKENHARBOR_API_KEY: 'placeholder-key',
+        TOKENHARBOR_MODEL: 'vendor/model',
+      };
+      expect(loadConfig(env).ai).toEqual({
+        runner: 'tokenharbor',
+        apiKey: 'placeholder-key',
+        model: 'vendor/model',
+      });
+    });
+
+    it('never echoes the Token Harbor key in an error', () => {
+      const env = {
+        ...valid,
+        AI_RUNNER: 'tokenharbor',
+        TOKENHARBOR_API_KEY: 'placeholder-secret-key',
+      };
+      expect(() => loadConfig(env)).toThrow('TOKENHARBOR_MODEL');
+      expect(() => loadConfig(env)).not.toThrow('placeholder-secret-key');
+    });
+
     it('reads the claude runner with binary path (default claude), model and effort (default low)', () => {
       expect(loadConfig({ ...valid, AI_RUNNER: 'claude', CLAUDE_MODEL: 'sonnet' }).ai).toEqual({
         runner: 'claude',
@@ -315,6 +339,12 @@ describe('loadConfig', () => {
     it.each([
       [{ AI_RUNNER: 'openrouter', OPENROUTER_MODEL: 'm' }, 'OPENROUTER_API_KEY'],
       [{ AI_RUNNER: 'openrouter', OPENROUTER_API_KEY: 'k' }, 'OPENROUTER_MODEL'],
+      [{ AI_RUNNER: 'tokenharbor', TOKENHARBOR_MODEL: 'm' }, 'TOKENHARBOR_API_KEY'],
+      [{ AI_RUNNER: 'tokenharbor', TOKENHARBOR_API_KEY: 'k' }, 'TOKENHARBOR_MODEL'],
+      [
+        { AI_RUNNER: 'openrouter', OPENROUTER_MODEL: 'm', TOKENHARBOR_API_KEY: 'k' },
+        'OPENROUTER_API_KEY',
+      ],
       [{ AI_RUNNER: 'claude' }, 'CLAUDE_MODEL'],
       [{ AI_RUNNER: 'claude', CLAUDE_MODEL: 'm', CLAUDE_EFFORT: 'huge' }, 'CLAUDE_EFFORT'],
       [{ AI_RUNNER: 'gpt' }, 'AI_RUNNER'],

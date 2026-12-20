@@ -93,11 +93,14 @@ const envSchema = z
     // The AI runner for fit scoring; unset means no scoring. No fallback between runners.
     AI_RUNNER: z.preprocess(
       (v) => (v === '' ? undefined : v),
-      z.enum(['openrouter', 'claude']).optional(),
+      z.enum(['openrouter', 'tokenharbor', 'claude']).optional(),
     ),
     // Secret: from env only.
     OPENROUTER_API_KEY: optionalText,
     OPENROUTER_MODEL: optionalText,
+    // Secret: from env only.
+    TOKENHARBOR_API_KEY: optionalText,
+    TOKENHARBOR_MODEL: optionalText,
     CLAUDE_BINARY_PATH: optionalText,
     CLAUDE_MODEL: optionalText,
     CLAUDE_EFFORT: z.preprocess(emptyToUndefined, z.enum(CLAUDE_EFFORTS).default('low')),
@@ -154,6 +157,8 @@ const envSchema = z
     };
     if (e.AI_RUNNER === 'openrouter')
       (['OPENROUTER_API_KEY', 'OPENROUTER_MODEL'] as const).forEach(need);
+    if (e.AI_RUNNER === 'tokenharbor')
+      (['TOKENHARBOR_API_KEY', 'TOKENHARBOR_MODEL'] as const).forEach(need);
     if (e.AI_RUNNER === 'claude') need('CLAUDE_MODEL');
     // Settings that only make sense together: when one is set the others are required.
     const together = (keys: readonly (keyof typeof e)[]): void => {
@@ -176,7 +181,7 @@ const interval = (minutes: number | undefined): IntervalConfig | null =>
 
 /** The configured AI runner, with only the settings that runner needs. */
 export type AiConfig =
-  | { runner: 'openrouter'; apiKey: string; model: string }
+  | { runner: 'openrouter' | 'tokenharbor'; apiKey: string; model: string }
   | { runner: 'claude'; binaryPath: string; model: string; effort: ClaudeEffort };
 
 export interface Config {
@@ -258,6 +263,13 @@ function aiConfig(e: z.infer<typeof envSchema>): AiConfig | null {
       runner: 'openrouter',
       apiKey: e.OPENROUTER_API_KEY ?? '',
       model: e.OPENROUTER_MODEL ?? '',
+    };
+  }
+  if (e.AI_RUNNER === 'tokenharbor') {
+    return {
+      runner: 'tokenharbor',
+      apiKey: e.TOKENHARBOR_API_KEY ?? '',
+      model: e.TOKENHARBOR_MODEL ?? '',
     };
   }
   if (e.AI_RUNNER === 'claude') {

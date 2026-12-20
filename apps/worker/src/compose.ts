@@ -77,9 +77,15 @@ export async function composeApp(
   const runner: AiRunner | null =
     config.ai === null
       ? null
-      : config.ai.runner === 'openrouter'
-        ? createOpenRouterRunner({ apiKey: config.ai.apiKey, model: config.ai.model, ...net })
-        : createClaudeRunner(config.ai);
+      : config.ai.runner === 'claude'
+        ? createClaudeRunner(config.ai)
+        : // OpenRouter and Token Harbor are one chat completions runner under their own name.
+          createOpenRouterRunner({
+            name: config.ai.runner,
+            apiKey: config.ai.apiKey,
+            model: config.ai.model,
+            ...net,
+          });
   const aiLog = createAiLog(db);
   const ai = runner === null ? undefined : createAi(aiLog, runner);
   const review = createReview(db);
