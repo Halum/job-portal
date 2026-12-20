@@ -102,12 +102,15 @@ export interface Ai {
   ) => Promise<AiOutput<T>>;
 }
 
-/** Features whose answers hold public job data only, so an unusable answer may be quoted in the log. */
-const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['fit_score', 'ai_merge']);
+/**
+ * Features whose prompts hold public job data only, so an unusable answer may be quoted in the log. Not
+ * fit_score (its prompt holds the Target's search keywords) and not mail_classify (the owner's mail).
+ */
+const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['ai_merge']);
 
 /**
  * `logger` gets one ai.call line per call, the same values as the call table plus the Job and Target of the
- * log context; an unusable fit_score or ai_merge answer adds its first characters, a mail_classify answer never.
+ * log context; an unusable ai_merge answer adds its first characters, a fit_score or mail_classify answer never.
  */
 export function createAi(
   log: AiLog,

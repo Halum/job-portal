@@ -241,14 +241,17 @@ export function registerReviewTools(
         });
         if (lines.length > 0) {
           await notify?.sendLines(user.id, lines).catch((err: unknown) => {
-            logger.warn({ err }, 'could not send the Gmail status line');
+            logger.warn(
+              { event: 'notify.send_failed', err },
+              'could not send the Gmail status line',
+            );
           });
         }
         return ok({ item: await describe(done) });
       } catch (err) {
         if (err instanceof ReviewError || err instanceof MailMatchError)
           return refusal(err.message);
-        logger.error({ err }, 'decide_review failed');
+        logger.error({ event: 'tool.error', tool: 'decide_review', err }, 'decide_review failed');
         return refusal('decide_review failed');
       }
     },

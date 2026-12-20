@@ -81,7 +81,7 @@ describe('ai.call log line', () => {
     });
   });
 
-  it('adds the first 200 characters of an unusable fit_score answer', async () => {
+  it('adds the first 200 characters of an unusable ai_merge answer', async () => {
     const { logger, parsed } = collect();
     const answer = 'not json '.repeat(40);
     const ai = createAi(
@@ -90,7 +90,7 @@ describe('ai.call log line', () => {
       {},
       logger,
     );
-    await expect(ai.run('user-1', 'fit_score', 'prompt', parseJson)).rejects.toThrow(AiError);
+    await expect(ai.run('user-1', 'ai_merge', 'prompt', parseJson)).rejects.toThrow(AiError);
     expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', snippet: answer.slice(0, 200) });
   });
 
@@ -106,6 +106,21 @@ describe('ai.call log line', () => {
     );
     await expect(ai.run('user-1', 'ai_merge', 'prompt', parseJson)).rejects.toThrow(AiError);
     expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', snippet: 'raw output' });
+  });
+
+  it('never logs the answer of a fit_score call, whose prompt holds the search keywords', async () => {
+    const { logger, lines } = collect();
+    const ai = createAi(
+      noLog,
+      runner(() => Promise.resolve(result('echoed keyword known-value'))),
+      {},
+      logger,
+    );
+    await expect(ai.run('user-1', 'fit_score', 'prompt', parseJson)).rejects.toThrow(AiError);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('bad_output');
+    expect(lines[0]).not.toContain('known-value');
+    expect(lines[0]).not.toContain('snippet');
   });
 
   it("never logs the answer of a mail_classify call, which is about the owner's mail", async () => {

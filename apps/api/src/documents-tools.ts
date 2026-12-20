@@ -190,7 +190,7 @@ export function registerDocumentsTools(
 ): void {
   const failed = (err: unknown, tool: string) => {
     if (err instanceof DocumentsError) return refusal(err.message);
-    logger.error({ err }, `${tool} failed`);
+    logger.error({ event: 'tool.error', tool, err }, `${tool} failed`);
     return refusal(`${tool} failed`);
   };
 

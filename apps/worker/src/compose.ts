@@ -120,7 +120,7 @@ export async function composeApp(
     requestsPerSecond: config.boardRequestsPerSecond,
     ...(fetchImpl ? { inner: fetchImpl } : {}),
     onError: (err) => {
-      logger.error({ err }, 'rate limit redis error');
+      logger.error({ event: 'redis.error', err }, 'rate limit redis error');
     },
   });
   const watchlist = createWatchlist(db);
@@ -181,6 +181,7 @@ export async function composeApp(
       : null;
   if (mailSchedule === null) {
     logger.info(
+      { event: 'feature.skipped', feature: 'mail' },
       config.gmail
         ? 'Gmail is configured but AI_RUNNER is not: the mail poll is skipped'
         : 'no Gmail credentials: the mail poll is skipped',

@@ -87,6 +87,7 @@ function logRequest(
     status,
     durationMs: Date.now() - started,
   };
+  if (!res.writableFinished) fields['aborted'] = true;
   if (route === '/bank') fields['remoteAddress'] = req.socket.remoteAddress;
   if (route === '/files') fields['bytes'] = Number(req.headers['content-length'] ?? 0);
   if (route === '/files/:id') fields['bytes'] = Number(res.getHeader('content-length') ?? 0);
@@ -106,7 +107,8 @@ export function createApiServer({
   return createServer((req, res) => {
     const requestId = randomUUID();
     const started = Date.now();
-    res.on('finish', () => {
+    // 'close' comes after 'finish' and also for a request the client aborted, so every request gets its line.
+    res.once('close', () => {
       logRequest(logger, req, res, requestId, started);
     });
     void withLogContext({ requestId }, async () => {
@@ -121,7 +123,10 @@ export function createApiServer({
           checkDatabase().then(
             () => true,
             (err: unknown) => {
-              logger.warn({ err }, 'health check: the database did not answer');
+              logger.warn(
+                { event: 'health.db_down', err },
+                'health check: the database did not answer',
+              );
               return false;
             },
           ),
@@ -183,7 +188,7 @@ export function createApiServer({
       await mcp.connect(transport);
       await transport.handleRequest(req, res, body);
     }).catch((err: unknown) => {
-      logger.error({ err }, 'request failed');
+      logger.error({ event: 'http.error', err }, 'request failed');
       if (!res.headersSent) reply(res, 500);
     });
   });

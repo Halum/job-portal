@@ -235,7 +235,11 @@ export function createNotifications(
       } catch (err) {
         // The URL is a secret: log the reason only, never the address.
         log?.warn(
-          { attempt: tries, reason: err instanceof Error ? err.message : 'unknown' },
+          {
+            event: 'notify.send_failed',
+            attempt: tries,
+            reason: err instanceof Error ? err.message : 'unknown',
+          },
           'webhook send failed',
         );
         const refused = err instanceof Refused;

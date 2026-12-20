@@ -16,7 +16,7 @@ Context fields come from `withLogContext` and appear on every line written insid
 - `runId`, `source`, `userId`: one Pipeline run.
 - `step`: the run step (discovery, matching, ai_merge, scoring, notifications).
 - `jobId` and `targetId` around each fit score call, `jobId` and `otherJobId` around each AI merge check.
-- `job`: the worker's own checks (`mail`, `gone-cold`).
+- `job`: the worker's own checks, by their scheduler id (`mail`, `gone-cold`). Their events are spelled `mail.*` and `gone_cold.*`.
 - `requestId`: one API request.
 
 ## Events
@@ -29,18 +29,38 @@ Context fields come from `withLogContext` and appear on every line written insid
 | `run.end` | info, warn with errors, error when failed | `status`, every run count, `aiCostUsd`, `errorCount`, `errors` (the run row's error lines), `durationMs` |
 | `run.skipped` | warn | `source`: a run for that source was already active |
 | `run.stale` | warn | `stale`: runs failed as lost on worker start |
-| `source.request` | info, warn when not 200 | `api`, `keyPosition`, `publisher`, `status`, `failure`, `jobsReturned`, `durationMs` (JSearch family, never the key or the query text) |
-| `ai.call` | info, warn on error | `runner`, `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, fit_score and ai_merge only) |
-| `notify.send` | info | `digestSent`, `alertsSent`, `unsent`, `failing`, `checked` |
+| `source.request` | info, warn when not 200 | `api`, `keyPosition`, `publisher`, `status`, `failure`, `jobsReturned`, `durationMs` (never the key or the query text). Only the JSearch, LinkedIn and Indeed APIs write it. Bundesagentur, bambase and the ATS boards write no line per request: their failures show as `errors` on `run.end` |
+| `discovery.posting_failed` | warn | `sourceId`, `sourcePostingId`, `err`: one Posting could not be stored |
+| `ai.call` | info, warn on error | `runner`, `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, ai_merge only: the fit_score prompt holds the Target's search keywords and a mail_classify answer is about the owner's mail) |
+| `notify.send` | info | `digestSent`, `alertsSent`, `unsent` (outcomes), `failing`, `checked` (how many failure types the run reported and checked, its inputs) |
+| `notify.send_failed` | warn | `attempt`, `reason` for a webhook try, or `err` when a status line could not be stored (never the webhook address) |
 | `mail.poll` | info | `status`, `seen`, `applied`, `noted`, `review`, `unmatched`, `ignored`, `aiCalls`, `durationMs` |
 | `gone_cold.check` | info | `moved` |
+| `gone_cold.moved` | info | `moved`, `days` |
+| `gone_cold.error` | error | `err`, `jobId` when known: a line not built or not sent |
+| `mail.read_failed` | warn | `err`: one Gmail read failed, retried next poll |
+| `mail.given_up` | warn | `messageId`: Gmail never served this mail |
+| `mail.window_stuck` | warn | the Gmail window cannot be walked further |
+| `mail.lease_lost` | warn | another worker holds the poll |
+| `mail.auth_error` | error | Gmail refused the token |
+| `mail.alert_failed` | warn | `err`: the gmail_token failure could not be opened or closed |
+| `mail.error` | warn | `reason`: the poll failed and retries next time |
+| `mail.ai_failing` | error | `errorClass`: classification stopped, the runner is failing |
+| `feature.skipped` | info | `feature` (mail, notifications): not configured |
+| `redis.error` | error | `err`: the rate limit Redis connection |
+| `migrate.applied` | info | `module` |
+| `boards.imported`, `boards.marked` | info | the board scripts' counts |
 | `job.failed` | error | `job`, `err`: a scheduled tick that threw (the database down before the run row, a mail poll crash) |
 | `worker.error` | error | `err`: BullMQ or Redis trouble |
 | `mcp.tool` | info, warn when the result is an error, error when it threw | `tool`, `isError`, `durationMs` (never the arguments or the result) |
-| `http.request` | info, warn for 401, error for 5xx, debug for /health | `requestId`, `method`, `route` (`/bank`, `/health`, `/files`, `/files/:id`, `/mcp`, `other`), `status`, `durationMs`, `bytes` for files, `remoteAddress` for /bank. Successful MCP calls are logged per tool instead |
+| `tool.error` | error | `tool` when known, `err`: a tool failed outside its expected refusals |
+| `board.verify_failed` | warn | `err`: add_board could not fetch the board |
+| `http.request` | info, warn for 401, error for 5xx, debug for /health | `requestId`, `method`, `route` (`/bank`, `/health`, `/files`, `/files/:id`, `/mcp`, `other`), `status`, `durationMs`, `bytes` for files, `remoteAddress` for /bank, `aborted` when the client left before the answer. Successful MCP calls are logged per tool instead |
+| `http.error` | error | `err`: a request crashed (answered 500) |
+| `health.db_down` | warn | `err`: the database did not answer /health |
 | `process.ready` | info | the process started |
 | `process.shutdown` | info | `signal` |
-| `process.start_failed` | fatal | `err`, then exit 1 |
+| `process.start_failed` | fatal, error for a board script usage error | `err`, then exit 1 |
 | `process.crash` | fatal | `err` of an uncaught exception or unhandled rejection, then exit 1 |
 
 `source.request` and `ai.call` repeat the `request_log` table and the AI calls table on purpose: the dashboard reads logs only, the tables back the MCP tools. Removing either one breaks the other reader.

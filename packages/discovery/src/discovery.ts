@@ -388,7 +388,15 @@ export function createDiscovery(db: Db, sources: Source[], logger?: Logger): Dis
           }
         } catch (err) {
           if (!aboutThisPosting(err)) throw err;
-          logger?.warn({ err, sourceId, sourcePostingId: p.sourcePostingId }, 'posting not stored');
+          logger?.warn(
+            {
+              event: 'discovery.posting_failed',
+              err,
+              sourceId,
+              sourcePostingId: p.sourcePostingId,
+            },
+            'posting not stored',
+          );
           errors.push(`posting ${p.sourcePostingId} could not be stored`);
         }
       }

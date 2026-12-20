@@ -81,3 +81,5 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Requirement gap**: something a posting asks for that no Experience point covers.
 - **Enrichment question**: a question asked while preparing an application to close a Requirement gap; a confirmed answer goes into the Career bank.
 - **Application packet**: one prepared version of the tailored resume and cover letter for one Job, with the Target, the items used, the Requirement gaps and the PDFs.
+- **Log event**: the stable `event` field of a log line (for example `run.end`, `ai.call`), the name dashboards count by. The list is in `docs/logging.md`.
+- **Log context**: the fields `withLogContext` adds to every log line written inside it (runId, source, userId, step, jobId, targetId, requestId, job).

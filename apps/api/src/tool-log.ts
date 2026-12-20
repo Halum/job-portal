@@ -12,6 +12,8 @@ const flaggedError = (result: unknown): boolean =>
  * the result, which can hold the owner's documents.
  */
 export function logToolCalls(mcp: McpServer, logger: Logger): void {
+  // registerTool is an overloaded generic in the SDK: the wrapper passes config and handler through untouched,
+  // so they are cast to never instead of restating every overload.
   const register = mcp.registerTool.bind(mcp);
   const logged = (tool: string, config: unknown, handler: Handler): unknown =>
     register(

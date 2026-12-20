@@ -84,7 +84,7 @@ try {
     redisUrl: config.redisUrl,
     requestsPerSecond: config.boardRequestsPerSecond,
     onError: (err) => {
-      logger.error({ err }, 'rate limit redis error');
+      logger.error({ event: 'redis.error', err }, 'rate limit redis error');
     },
   });
   // ponytail: 10 add_board attempts per user per hour, fixed in code; make it config if it ever needs tuning
