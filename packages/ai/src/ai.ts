@@ -89,7 +89,7 @@ export interface AiOutput<T> {
   runner: string;
   /** The model that answered, as the runner reports it. */
   model: string;
-  /** What every attempt cost where the runners report it; null when none reported a cost. */
+  /** The answering attempt's cost where the runner reports it (a runner-wide failure reports none); null when unknown. */
   costUsd: number | null;
   /** Attempts that failed before the answer: the primary, when the backup answered. */
   failed: FailedAttempt[];

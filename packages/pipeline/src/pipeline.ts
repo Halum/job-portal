@@ -98,11 +98,11 @@ const DEFAULT_STALE_AFTER_MS = 60 * 60 * 1000;
 
 const BOARD_LINE = /^(\S+) board (.+?): /;
 // "on <runner>" names the runner of the failed attempt (the primary or the backup); older lines name none.
-const AI_LINE = /^(?:fit score|job facts) failed \((\w+)\)(?: on (\w+))? for /;
+const AI_LINE = /^(?:fit score|job facts|AI merge check) failed \((\w+)\)(?: on (\w+))? for /;
 
 /**
  * The failure types one finished run shows, from the stable error lines Discovery (a failing board) and
- * Matching (a failed AI call with its class) write. A run sees only its own source's boards, and the AI
+ * Matching and the AI merge check (a failed AI call attempt with its class and runner) write. A run sees only its own source's boards, and the AI
  * types only when it made calls; whatever it could not see stays as it was.
  */
 function observeFailures(
@@ -284,7 +284,7 @@ export function createPipeline(
           errors.push(`scoring failed: ${errorMessage(err)}`);
         }
       }
-      const seen = observeFailures(sourceId, errors, ai.calls, aiRunnerName);
+      const seen = observeFailures(sourceId, errors, ai.calls + merge.calls, aiRunnerName);
       errors.push(...(await notify(seen.failing, seen.checked)));
       return await finish({
         status: errors.length > 0 ? 'completed_with_errors' : 'completed',
