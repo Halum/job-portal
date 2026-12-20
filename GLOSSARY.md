@@ -21,7 +21,7 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Candidate**: a Job that passed a Target's hard filters and prerank in a Run (table `matching.candidates`); the AI scoring ticket tags Jobs on top of it.
 - **Prerank**: the keyword score per Target that keeps only the top prerank_top_n Postings for the AI.
 - **Fit score**: the AI's 0 to 100 rating of a Job against one Target, with reasons and red flags.
-- **AI runner**: the one interface for calling an AI, with an OpenRouter and a `claude -p` implementation.
+- **AI runner**: the one interface for calling an AI, with a chat completions implementation (OpenRouter or Token Harbor) and a `claude -p` implementation.
 - **AI call log**: one row per AI call (runner, model, feature, tokens, cost where reported, duration, outcome, error class), table `ai.calls`; its totals show in `get_run_history`.
 - **Tag**: a Job scored at or above the alert threshold its Target uses now; derived from the stored score on every read, never stored.
 - **Language requirement**: what a posting demands of the applicant's language (language, CEFR level, required or not), extracted by the AI and judged in code against the Target's language ability.
