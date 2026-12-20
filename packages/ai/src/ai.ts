@@ -114,14 +114,14 @@ export interface Ai {
  * Features whose prompts hold public job data only, so an unusable answer may be quoted in the log. Not
  * fit_score (its prompt holds the Target's search keywords) and not mail_classify (the owner's mail).
  */
-const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['ai_merge']);
+const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['job_facts', 'ai_merge']);
 
 /** The owner's mail never goes to a runner it was not meant for. */
 const NO_BACKUP_FEATURES: ReadonlySet<AiFeature> = new Set(['mail_classify']);
 
 /**
  * `logger` gets one ai.call line per attempt, the same values as the call table plus the Job and Target of
- * the log context; an unusable ai_merge answer adds its first characters, a fit_score or mail_classify answer
+ * the log context; an unusable job_facts or ai_merge answer adds its first characters, a fit_score or mail_classify answer
  * never. `backup` answers when the primary fails runner-wide (isRunnerWide), with its own model: the feature
  * models are the primary's.
  */

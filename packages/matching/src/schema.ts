@@ -13,6 +13,7 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { Criteria } from './criteria';
 import { DROP_REASONS, type Drop } from './filters';
+import type { JobFacts } from './job-facts';
 import type { LanguageRequirement, ScoreFacts } from './scoring';
 
 /** Each module owns one Postgres schema; no other module queries it. */
@@ -60,6 +61,36 @@ export const candidates = matchingSchema.table(
   (t) => [
     unique('candidates_target_job').on(t.targetId, t.jobId),
     index('candidates_user_idx').on(t.userId, t.targetId),
+  ],
+);
+
+/**
+ * The Job facts of one Job: Target-independent, classified once by the AI. A row with null facts is a Job
+ * waiting for classification; rows are claimed with FOR UPDATE SKIP LOCKED so two workers never classify one Job.
+ */
+export const jobFacts = matchingSchema.table(
+  'job_facts',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id').notNull(),
+    jobId: uuid('job_id').notNull(),
+    /** null until the Job is classified. */
+    facts: jsonb('facts').$type<JobFacts>(),
+    /** The runner and model that answered; null until classified. */
+    runner: text('runner'),
+    model: text('model'),
+    classifiedAt: timestamp('classified_at', { withTimezone: true }),
+    /** Calls that failed for this Job alone (an unusable answer, a refused request); it waits behind the others. */
+    attempts: integer('attempts').notNull().default(0),
+    /** When the Job's posting appeared, for oldest first. */
+    jobSeenAt: timestamp('job_seen_at', { withTimezone: true }).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique('job_facts_user_job').on(t.userId, t.jobId),
+    index('job_facts_unclassified_idx')
+      .on(t.userId, t.attempts, t.jobSeenAt)
+      .where(sql`${t.facts} is null`),
   ],
 );
 

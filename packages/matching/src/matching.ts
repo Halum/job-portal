@@ -37,7 +37,21 @@ import {
   type LanguageRequirement,
   type ScoreFacts,
 } from './scoring';
-import { candidates, drops, globalDefaults, scores, tagOverrides, targets } from './schema';
+import {
+  buildJobFactsPrompt,
+  parseJobFacts,
+  withPostingLanguage,
+  type JobFacts,
+} from './job-facts';
+import {
+  candidates,
+  drops,
+  globalDefaults,
+  jobFacts,
+  scores,
+  tagOverrides,
+  targets,
+} from './schema';
 
 export interface TargetView {
   id: string;
@@ -123,6 +137,37 @@ export const emptyScoreResult = (): ScoreResult => ({
   errors: [],
 });
 
+/** A Postgres array literal of uuids, bound as one parameter (drizzle spreads a JS array into many). */
+const uuidArray = (ids: string[]): string => `{${ids.join(',')}}`;
+
+/** What one classification pass did. */
+export interface ClassifyResult {
+  /** Jobs that got their Job facts. */
+  classified: number;
+  /** AI calls made, failed ones included. */
+  calls: number;
+  /** Sum of the costs the runner reported; null when no call reported one (unknown, not 0). */
+  costUsd: number | null;
+  /** One line per failed call, with its error class. */
+  errors: string[];
+}
+
+/** A pass that did nothing. */
+export const emptyClassifyResult = (): ClassifyResult => ({
+  classified: 0,
+  calls: 0,
+  costUsd: null,
+  errors: [],
+});
+
+/** A classified Job's facts with the runner, model and time that produced them. */
+export interface JobFactsView {
+  facts: JobFacts;
+  runner: string;
+  model: string;
+  classifiedAt: Date;
+}
+
 /** A Job and Target pair that is tagged now and is new to a digest. */
 export interface NewTag {
   jobId: string;
@@ -183,6 +228,14 @@ export interface Matching {
    * never score the same pair twice. Stops after three failures in a row.
    */
   score: (userId: string) => Promise<ScoreResult>;
+  /**
+   * Classifies the user's unclassified Jobs into Job facts (Jobs with an application status never), fewest
+   * failed attempts first then oldest, up to the per-pass call limit; stops after the runner fails three
+   * times in a row. Without an AI runner it does nothing.
+   */
+  classify: (userId: string) => Promise<ClassifyResult>;
+  /** The Job's facts; null while it is unclassified. */
+  getJobFacts: (userId: string, jobId: string) => Promise<JobFactsView | null>;
   /**
    * Applies a decided ai_fit_rejection item inside the decision's transaction: a disagreement tags the Job
    * with the Target (a stored override, so the tag survives threshold edits), a confirmation changes nothing.
@@ -640,6 +693,117 @@ export function createMatching(
         .where(and(eq(targets.id, targetId), eq(targets.userId, userId)));
       if (!owned) throw new Error("the Target of this item is not the user's");
       await tx.insert(tagOverrides).values({ userId, targetId, jobId }).onConflictDoNothing();
+    },
+
+    async classify(userId) {
+      const result = emptyClassifyResult();
+      if (!ai) return result;
+      // ponytail: loads every matchable Job each pass to find the ones without a row; an ids-only loader
+      // from Discovery if the Job count makes this slow.
+      const { jobs } = await matchable(userId);
+      const byId = new Map(jobs.map((j) => [j.id, j]));
+      for (let i = 0; i < jobs.length; i += DROP_CHUNK) {
+        await db
+          .insert(jobFacts)
+          .values(
+            jobs
+              .slice(i, i + DROP_CHUNK)
+              .map((j) => ({ userId, jobId: j.id, jobSeenAt: j.recency })),
+          )
+          .onConflictDoNothing();
+      }
+      const ids = [...byId.keys()];
+      const seen: string[] = [];
+      let runnerFailuresInARow = 0;
+      while (
+        ids.length > 0 &&
+        runnerFailuresInARow < MAX_CONSECUTIVE_FAILURES &&
+        result.calls < maxCallsPerPass
+      ) {
+        // The row lock is held through the AI call, as scoring does: a second worker skips this Job, and the
+        // database frees it if this worker dies.
+        const step = await db.transaction(
+          async (
+            tx,
+          ): Promise<'none' | 'skipped' | 'classified' | 'job_failed' | 'runner_failed'> => {
+            const [picked] = await tx
+              .select({ id: jobFacts.id, jobId: jobFacts.jobId })
+              .from(jobFacts)
+              .where(
+                and(
+                  eq(jobFacts.userId, userId),
+                  isNull(jobFacts.facts),
+                  // One array literal parameter, so any number of Jobs fits in the query.
+                  sql`${jobFacts.jobId} = any(${uuidArray(ids)}::uuid[])`,
+                  seen.length > 0
+                    ? sql`not (${jobFacts.id} = any(${uuidArray(seen)}::uuid[]))`
+                    : undefined,
+                ),
+              )
+              .orderBy(asc(jobFacts.attempts), asc(jobFacts.jobSeenAt), asc(jobFacts.id))
+              .limit(1)
+              .for('update', { skipLocked: true });
+            if (!picked) return 'none';
+            seen.push(picked.id);
+            const job = byId.get(picked.jobId);
+            if (!job) return 'skipped';
+            result.calls += 1;
+            let answered;
+            try {
+              answered = await withLogContext({ jobId: picked.jobId }, () =>
+                ai.run(userId, 'job_facts', buildJobFactsPrompt(job), parseJobFacts),
+              );
+            } catch (err) {
+              const cls = err instanceof AiError ? err.errorClass : 'request';
+              // One line per failed attempt, naming its runner: the Pipeline opens ai:<runner>:<class> from it.
+              const attempts = err instanceof AiError ? err.attempts : [];
+              if (attempts.length === 0) result.errors.push(`job facts failed (${cls}) for a Job`);
+              for (const f of attempts)
+                result.errors.push(`job facts failed (${f.errorClass}) on ${f.runner} for a Job`);
+              if (isRunnerWide(cls)) return 'runner_failed';
+              await tx
+                .update(jobFacts)
+                .set({ attempts: sql`${jobFacts.attempts} + 1` })
+                .where(eq(jobFacts.id, picked.id));
+              return 'job_failed';
+            }
+            // The backup answered: the primary's failed attempt still opens its failure type.
+            for (const f of answered.failed)
+              result.errors.push(`job facts failed (${f.errorClass}) on ${f.runner} for a Job`);
+            if (answered.costUsd !== null)
+              result.costUsd = (result.costUsd ?? 0) + answered.costUsd;
+            await tx
+              .update(jobFacts)
+              .set({
+                facts: withPostingLanguage(answered.value, job),
+                runner: answered.runner,
+                model: answered.model,
+                classifiedAt: sql`now()`,
+              })
+              .where(eq(jobFacts.id, picked.id));
+            result.classified += 1;
+            return 'classified';
+          },
+        );
+        if (step === 'none') break;
+        runnerFailuresInARow = step === 'runner_failed' ? runnerFailuresInARow + 1 : 0;
+      }
+      return result;
+    },
+
+    async getJobFacts(userId, jobId) {
+      const [row] = await db
+        .select()
+        .from(jobFacts)
+        .where(and(eq(jobFacts.userId, userId), eq(jobFacts.jobId, jobId)));
+      if (!row?.facts || row.runner === null || row.model === null || row.classifiedAt === null)
+        return null;
+      return {
+        facts: row.facts,
+        runner: row.runner,
+        model: row.model,
+        classifiedAt: row.classifiedAt,
+      };
     },
 
     async score(userId) {

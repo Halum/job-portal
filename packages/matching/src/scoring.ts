@@ -65,7 +65,7 @@ export const WEIGHTS = {
   workModeFits: 15,
 } as const;
 
-const requirementSchema = z.object({
+export const requirementSchema = z.object({
   language: z
     .string()
     .trim()
@@ -109,7 +109,7 @@ export interface ScoreFacts {
 }
 
 /** Models sometimes wrap JSON in a code fence; the answer is the JSON inside it. */
-const unfence = (s: string): string =>
+export const unfence = (s: string): string =>
   s
     .replace(/^\s*```(?:json)?\s*/i, '')
     .replace(/\s*```\s*$/, '')
@@ -286,7 +286,7 @@ export function postingDescription(raw: unknown): string | null {
 }
 
 /** Cuts text over the cap at the last paragraph end, else the last sentence end, in its second half. */
-function clip(text: string, max: number): string {
+export function clip(text: string, max: number): string {
   if (text.length <= max) return text;
   const head = text.slice(0, max);
   const para = head.lastIndexOf('\n\n');

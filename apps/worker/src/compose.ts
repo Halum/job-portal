@@ -201,7 +201,7 @@ export async function composeApp(
   const pipeline = createPipeline(db, discovery, {
     log: logger,
     matching,
-    ...(ai ? { scoring: matching, aiMerge } : {}),
+    ...(ai ? { jobFacts: matching, scoring: matching, aiMerge } : {}),
     ...(notifications ? { notifications } : {}),
     ...(config.ai ? { aiRunnerName: config.ai.runner } : {}),
   });

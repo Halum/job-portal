@@ -14,8 +14,8 @@ Both processes write one JSON object per line to stdout. Docker keeps the lines 
 Context fields come from `withLogContext` and appear on every line written inside it, by any module:
 
 - `runId`, `source`, `userId`: one Pipeline run.
-- `step`: the run step (discovery, matching, ai_merge, scoring, notifications).
-- `jobId` and `targetId` around each fit score call, `jobId` and `otherJobId` around each AI merge check.
+- `step`: the run step (discovery, matching, ai_merge, job_facts, scoring, notifications).
+- `jobId` around each Job facts call, `jobId` and `targetId` around each fit score call, `jobId` and `otherJobId` around each AI merge check.
 - `job`: the worker's own checks, by their scheduler id (`mail`, `gone-cold`). Their events are spelled `mail.*` and `gone_cold.*`.
 - `requestId`: one API request.
 
@@ -25,13 +25,13 @@ Context fields come from `withLogContext` and appear on every line written insid
 | --- | --- | --- |
 | `run.start` | info | context only |
 | `step.start` | info | `step` |
-| `step.end` | info, error when the step threw | `step`, `ok`, `durationMs`, the step's counts (discovery `fetched`, `newPostings`, `newJobs`, `errorCount`. Matching `prerankPassed`. ai_merge `asked`, `calls`, `items`, `costUsd`, `errorCount`. Scoring `scored`, `tagged`, `rejections`, `calls`, `costUsd`, `errorCount`. Notifications `digestSent`, `alertsSent`, `unsent`), or `err` |
+| `step.end` | info, error when the step threw | `step`, `ok`, `durationMs`, the step's counts (discovery `fetched`, `newPostings`, `newJobs`, `errorCount`. Matching `prerankPassed`. ai_merge `asked`, `calls`, `items`, `costUsd`, `errorCount`. job_facts `classified`, `calls`, `costUsd`, `errorCount`. Scoring `scored`, `tagged`, `rejections`, `calls`, `costUsd`, `errorCount`. Notifications `digestSent`, `alertsSent`, `unsent`), or `err` |
 | `run.end` | info, warn with errors, error when failed | `status`, every run count, `aiCostUsd`, `errorCount`, `errors` (the run row's error lines), `durationMs` |
 | `run.skipped` | warn | `source`: a run for that source was already active |
 | `run.stale` | warn | `stale`: runs failed as lost on worker start |
 | `source.request` | info, warn when not 200 | `api`, `keyPosition`, `publisher`, `status`, `failure`, `jobsReturned`, `durationMs` (never the key or the query text). Only the JSearch, LinkedIn and Indeed APIs write it. Bundesagentur, bambase and the ATS boards write no line per request: their failures show as `errors` on `run.end` |
 | `discovery.posting_failed` | warn | `sourceId`, `sourcePostingId`, `err`: one Posting could not be stored |
-| `ai.call` | info, warn on error | one line per attempt: `runner` (the primary, or `openrouter` for the backup that answered after a runner-wide failure, ADR agent 0036), `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, ai_merge only: the fit_score prompt holds the Target's search keywords and a mail_classify answer is about the owner's mail) |
+| `ai.call` | info, warn on error | one line per attempt: `runner` (the primary, or `openrouter` for the backup that answered after a runner-wide failure, ADR agent 0036), `feature`, `model`, `inputTokens`, `outputTokens`, `costUsd`, `durationMs`, `outcome` (ok or error), `errorClass` (from `AI_ERROR_CLASSES`), `snippet` (first 200 characters of an unusable answer, job_facts and ai_merge only: the fit_score prompt holds the Target's search keywords and a mail_classify answer is about the owner's mail) |
 | `notify.send` | info | `digestSent`, `alertsSent`, `unsent` (outcomes), `failing`, `checked` (how many failure types the run reported and checked, its inputs) |
 | `notify.send_failed` | warn | `attempt`, `reason` for a webhook try, or `err` when a status line could not be stored (never the webhook address) |
 | `mail.poll` | info | `status`, `seen`, `applied`, `noted`, `review`, `unmatched`, `ignored`, `aiCalls`, `durationMs` |
