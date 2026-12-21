@@ -81,11 +81,7 @@ export function createOpenRouterRunner({
         raw = await res.text();
         parsed = responseSchema.parse(JSON.parse(raw));
       } catch {
-        throw new AiError(
-          'bad_output',
-          `${label} answer has an unexpected shape`,
-          raw,
-        );
+        throw new AiError('bad_output', `${label} answer has an unexpected shape`, raw);
       }
       const text = parsed.choices[0]?.message.content;
       if (text === undefined || text === null || text === '') {

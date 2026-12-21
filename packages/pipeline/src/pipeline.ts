@@ -238,9 +238,7 @@ export function createPipeline(
           ms: sql<string | null>`extract(epoch from now() - max(${runs.startedAt})) * 1000`,
         })
         .from(runs)
-        .where(
-          and(eq(runs.userId, userId), eq(runs.sourceId, sourceId), eq(runs.searched, true)),
-        ),
+        .where(and(eq(runs.userId, userId), eq(runs.sourceId, sourceId), eq(runs.searched, true))),
     ]);
     return searchWindow(last?.ms == null ? null : Number(last.ms), longestWindow);
   };

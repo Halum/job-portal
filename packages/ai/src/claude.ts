@@ -167,13 +167,7 @@ export function createClaudeRunner({
             } else if (code !== 0) {
               reject(new AiError('exit', `claude exited with code ${String(code)}`));
             } else if (parsed?.result === undefined) {
-              reject(
-                new AiError(
-                  'bad_output',
-                  'claude output is not the expected JSON',
-                  stdout,
-                ),
-              );
+              reject(new AiError('bad_output', 'claude output is not the expected JSON', stdout));
             } else {
               const u = parsed.usage;
               resolve({
