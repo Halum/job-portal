@@ -31,7 +31,7 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Language requirement**: what a posting demands of the applicant's language (language, CEFR level, required or not), extracted by the AI and judged in code against the Target's language ability.
 - **Pipeline**: the worker module that owns Runs: it schedules and executes them, from fetching a Source to scoring Jobs.
 - **Run**: one execution of the Pipeline for one Source, with its counts and errors.
-- **Run schedule**: the one database row that says which Sources run and at which run times, and the longest catch-up window; edited directly in the database, reread by the worker every few minutes.
+- **Run schedule**: the one database row that says which Sources run and at which run times, and the longest catch-up window. It is edited directly in the database and reread by the worker every few minutes.
 - **Run time**: a time of day (HH:MM, Europe/Berlin) in the Run schedule at which every listed Source runs.
 - **Search window**: how far back a Run asks its Source for postings (today, 3days, week or month): the smallest that covers the time since the last completed Run of that Source, never past the longest catch-up window.
 - **Longest catch-up window**: the Run schedule's cap on the Search window, also the window of a Source's first Run.

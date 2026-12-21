@@ -150,5 +150,5 @@ Only when the user says to prepare an application for a Job. One preparation mak
 
 ## How the system is running
 
-- `get_run_history`: recent Runs per source with counts, errors, the Search window each asked for (today, 3days, week, month) and the AI totals (calls, failures, tokens, cost). Use it when the user asks why nothing new arrived or what the AI costs. Sources run at the run times of the Run schedule row in the database (default 10:00 and 18:00 Berlin time); no tool changes it yet.
+- `get_run_history`: recent Runs per source with counts, errors, the Search window each asked for (today, 3days, week, month) and the AI totals (calls, failures, tokens, cost). Use it when the user asks why nothing new arrived or what the AI costs. Sources run at the run times of the Run schedule row in the database (default 10:00 and 18:00 Berlin time), and no tool changes it yet.
 - `list_unmatched_mails`: job-like mails from the inbox that matched none of the user's Jobs, so nothing is dropped silently. If one belongs to a job, offer to `add_job` it or `add_note` on the right Job.
