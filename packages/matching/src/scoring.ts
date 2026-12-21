@@ -74,7 +74,10 @@ export const requirementSchema = z.object({
     .transform((s) => s.toLowerCase()),
   required: z.enum(['none', 'optional', 'required']),
   level: z.enum(CEFR).nullable(),
-  phrase: z.string().max(300).nullable(),
+  phrase: z
+    .string()
+    .transform((s) => s.slice(0, 300))
+    .nullable(),
 });
 export type LanguageRequirement = z.infer<typeof requirementSchema>;
 
