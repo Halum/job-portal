@@ -7,7 +7,10 @@ const DAY = 24 * HOUR;
 describe('searchWindow', () => {
   it.each([
     [8 * HOUR, 'today'],
-    [24 * HOUR, 'today'],
+    [12 * HOUR, 'today'],
+    // 18:00 to 10:00: today may be the calendar day on JSearch and Indeed, so a 16 h gap needs 3days.
+    [16 * HOUR, '3days'],
+    [24 * HOUR, '3days'],
     [30 * HOUR, '3days'],
     [3 * DAY, '3days'],
     [5 * DAY, 'week'],

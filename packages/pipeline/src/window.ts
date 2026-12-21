@@ -1,9 +1,13 @@
 import { SEARCH_WINDOWS, type SearchWindow } from '@job-portal/discovery';
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** How much time each window covers, in the order of SEARCH_WINDOWS. */
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+/**
+ * The longest gap each window is used for, in the order of SEARCH_WINDOWS. Only LinkedIn documents today as the last
+ * 24 hours, JSearch and Indeed may read it as the calendar day, so today is used only for gaps of up to 12 hours.
+ */
 const COVERS_MS: Record<SearchWindow, number> = {
-  today: DAY_MS,
+  today: 12 * HOUR_MS,
   '3days': 3 * DAY_MS,
   week: 7 * DAY_MS,
   month: 30 * DAY_MS,
