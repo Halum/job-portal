@@ -176,8 +176,8 @@ describe('Job facts classification against real Postgres', () => {
   it('an unusable answer leaves the Job unclassified, raises its attempts and puts it behind the others on the next run', async () => {
     reset([job(20), job(21)]);
     const matching = make(1);
-    // The oldest Job goes first; its answer repeats the primary family as a secondary one.
-    respond = () => answer({ primaryFamily: 'backend', secondaryFamilies: ['backend'] });
+    // The oldest Job goes first; its answer names a secondary family outside the list.
+    respond = () => JSON.stringify({ ...factsFor(), secondaryFamilies: ['cooking'] });
     const first = await matching.classify(USER);
     expect(first).toMatchObject({ classified: 0, calls: 1 });
     expect(first.errors).toEqual(['job facts failed (bad_output) for a Job']);
@@ -195,18 +195,35 @@ describe('Job facts classification against real Postgres', () => {
   it('rejects answers outside the closed choices', async () => {
     reset([job(25)]);
     const matching = make();
-    for (const bad of [
-      { primaryFamily: 'marketing' },
-      { employmentType: 'freelance' },
-      { secondaryFamilies: ['frontend', 'mobile', 'security'] },
-      { secondaryFamilies: ['frontend', 'frontend'] },
-    ]) {
+    for (const bad of [{ primaryFamily: 'marketing' }, { employmentType: 'freelance' }]) {
       respond = () => JSON.stringify({ ...factsFor(), ...bad });
       expect((await matching.classify(USER)).errors).toEqual([
         'job facts failed (bad_output) for a Job',
       ]);
     }
     expect(await matching.getJobFacts(USER, J(25))).toBeNull();
+  });
+
+  it('stores an answer naming 6 languages with 5, the required and German ones first', async () => {
+    reset([job(26)]);
+    const matching = make();
+    const lang = (language: string, required: string) => ({
+      language,
+      required,
+      level: null,
+      phrase: null,
+    });
+    respond = () =>
+      JSON.stringify({
+        ...factsFor(),
+        languages: ['fr', 'es', 'de', 'it', 'nl']
+          .map((l) => lang(l, 'optional'))
+          .concat(lang('en', 'required')),
+      });
+    expect(await matching.classify(USER)).toMatchObject({ classified: 1, errors: [] });
+    expect(
+      (await matching.getJobFacts(USER, J(26)))?.facts.languages.map((l) => l.language),
+    ).toEqual(['en', 'de', 'fr', 'es', 'it']);
   });
 
   it('stops after the per-run call limit and picks the rest up on the next run', async () => {
