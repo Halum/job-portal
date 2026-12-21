@@ -7,12 +7,6 @@ export interface WorkerHandle {
   close: () => Promise<void>;
 }
 
-export interface ScheduledSource {
-  sourceId: string;
-  /** Integer of at least 1; validated by loadConfig. */
-  intervalMinutes: number;
-}
-
 /** A check that runs on its own schedule next to the sources, such as the daily Gone cold check. */
 export interface ScheduledCheck<T = unknown> {
   /** Integer of at least 1; validated by loadConfig. */
@@ -24,12 +18,15 @@ export interface WorkerOptions {
   redisUrl: string;
   pipeline: Pipeline;
   userId: string;
-  sources: ScheduledSource[];
+  /** The Source ids this worker can run; the Run schedule row picks which of them run, and when. */
+  sources: string[];
   goneCold?: ScheduledCheck;
   /** The Gmail poll (run never throws for a Gmail, AI or token failure); null or unset means it is not scheduled. */
   mail?: ScheduledCheck<object> | null;
   logger: Logger;
   connectTimeoutMs?: number;
+  /** How often the Run schedule row is reread; default five minutes. */
+  scheduleRecheckMs?: number;
 }
 
 const QUEUE = 'pipeline';
@@ -37,10 +34,21 @@ const QUEUE = 'pipeline';
 const GONE_COLD = 'gone-cold';
 /** Scheduler id and job name of the mail poll; a Source id is never this. */
 const MAIL_JOB = 'mail';
+/** Run times in the Run schedule row are times of day here. */
+const TIME_ZONE = 'Europe/Berlin';
+const DEFAULT_SCHEDULE_RECHECK_MS = 5 * 60_000;
+
+/** A daily cron pattern for HH:MM (the row's check constraint guarantees the shape). */
+const dailyAt = (time: string): string => {
+  const [hour = '0', minute = '0'] = time.split(':');
+  return `${String(Number(minute))} ${String(Number(hour))} * * *`;
+};
 
 /**
- * Marks stale runs failed, then schedules one BullMQ Job Scheduler per source (scheduler id =
- * source id, so re-registering on restart updates it) and runs each tick through the Pipeline.
+ * Marks stale runs failed, then schedules one BullMQ Job Scheduler per Source and run time of the Run schedule row
+ * (scheduler id `<source>@<HH:MM>`, a daily cron in Europe/Berlin, job name the source id), rereads the row every
+ * `scheduleRecheckMs` and reconciles, and runs each tick through the Pipeline. A missed run time gets no extra run:
+ * the next run's Search window covers the gap.
  * ponytail: concurrency 1, so runs go one at a time; the Pipeline's one-active-run rule is the real guard.
  */
 export async function startWorker({
@@ -52,6 +60,7 @@ export async function startWorker({
   mail = null,
   logger,
   connectTimeoutMs = 10_000,
+  scheduleRecheckMs = DEFAULT_SCHEDULE_RECHECK_MS,
 }: WorkerOptions): Promise<WorkerHandle> {
   const connection = new Redis(redisUrl, {
     maxRetriesPerRequest: null, // required by BullMQ
@@ -60,7 +69,12 @@ export async function startWorker({
   });
   const queue = new Queue(QUEUE, { connection });
   let worker: Worker | undefined;
+  let recheck: ReturnType<typeof setInterval> | undefined;
+  /** The reconcile in flight, so close never pulls the queue out from under it. */
+  let reconciling: Promise<void> | null = null;
   const close = async (): Promise<void> => {
+    clearInterval(recheck);
+    await reconciling;
     await worker?.close();
     await queue.close();
     connection.disconnect();
@@ -70,19 +84,58 @@ export async function startWorker({
     const stale = await pipeline.failStaleRuns();
     if (stale > 0) logger.warn({ event: 'run.stale', stale }, 'marked runs left running as failed');
 
-    const wanted = new Set(sources.map((s) => s.sourceId));
-    if (goneCold) wanted.add(GONE_COLD);
-    if (mail) wanted.add(MAIL_JOB);
-    for (const scheduler of await queue.getJobSchedulers()) {
-      if (!wanted.has(scheduler.key)) await queue.removeJobScheduler(scheduler.key);
-    }
-    for (const { sourceId, intervalMinutes } of sources) {
-      await queue.upsertJobScheduler(
-        sourceId,
-        { every: intervalMinutes * 60_000 },
-        { name: sourceId },
-      );
-    }
+    const available = new Set(sources);
+    const fixed = new Set<string>();
+    if (goneCold) fixed.add(GONE_COLD);
+    if (mail) fixed.add(MAIL_JOB);
+    let warned = '';
+    /** Makes the Source schedulers match the Run schedule row; touches only the ones that differ. */
+    const reconcile = async (): Promise<void> => {
+      const row = await pipeline.getSchedule();
+      const skipped = row.sources.filter((s) => !available.has(s));
+      if (skipped.join(',') !== warned) {
+        warned = skipped.join(',');
+        if (skipped.length > 0)
+          logger.warn(
+            { event: 'schedule.source_skipped', sources: skipped },
+            'run schedule names Sources this worker has not configured',
+          );
+      }
+      const wanted = new Map<string, { name: string; pattern: string }>();
+      for (const sourceId of row.sources.filter((s) => available.has(s)))
+        for (const time of row.runTimes)
+          wanted.set(`${sourceId}@${time}`, { name: sourceId, pattern: dailyAt(time) });
+      const existing = await queue.getJobSchedulers();
+      let changed = false;
+      for (const scheduler of existing) {
+        if (!wanted.has(scheduler.key) && !fixed.has(scheduler.key)) {
+          await queue.removeJobScheduler(scheduler.key);
+          changed = true;
+        }
+      }
+      for (const [id, { name, pattern }] of wanted) {
+        const now = existing.find((s) => s.key === id);
+        if (now?.pattern === pattern && now.tz === TIME_ZONE) continue;
+        await queue.upsertJobScheduler(id, { pattern, tz: TIME_ZONE }, { name });
+        changed = true;
+      }
+      if (changed)
+        logger.info(
+          { event: 'schedule.applied', schedulers: [...wanted.keys()] },
+          'run schedule applied',
+        );
+    };
+    await reconcile();
+    recheck = setInterval(() => {
+      if (reconciling) return;
+      reconciling = reconcile()
+        .catch((err: unknown) => {
+          logger.error({ event: 'schedule.reload_failed', err }, 'run schedule reload failed');
+        })
+        .finally(() => {
+          reconciling = null;
+        });
+    }, scheduleRecheckMs);
 
     if (goneCold) {
       await queue.upsertJobScheduler(
@@ -143,6 +196,6 @@ export async function startWorker({
     await close();
     throw err;
   }
-  logger.info({ event: 'process.ready', sources: sources.map((s) => s.sourceId) }, 'worker ready');
+  logger.info({ event: 'process.ready', sources }, 'worker ready');
   return { close };
 }

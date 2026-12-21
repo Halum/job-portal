@@ -4,6 +4,8 @@ import type { AddressInfo } from 'node:net';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
+import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createAccounts } from '@job-portal/accounts';
@@ -203,9 +205,15 @@ describe('Bundesagentur source to MCP list_jobs', () => {
       redisUrl: redis.getConnectionUrl(),
       pipeline,
       userId: user.id,
-      sources: [{ sourceId: 'bundesagentur', intervalMinutes: 1 }],
+      sources: ['bundesagentur'],
       logger,
     });
+    // A run time of the Run schedule: its cron scheduler adds this job.
+    const tickConnection = new Redis(redis.getConnectionUrl());
+    const tick = new Queue('pipeline', { connection: tickConnection });
+    await tick.add('bundesagentur', {});
+    await tick.close();
+    tickConnection.disconnect();
     server = createApiServer({
       documents: createDocuments(handle.db),
       review: createReview(handle.db),

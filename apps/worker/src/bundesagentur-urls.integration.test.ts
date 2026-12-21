@@ -31,7 +31,6 @@ describe('saved Bundesagentur URLs in the composed worker run', () => {
       REDIS_URL: redis.getConnectionUrl(),
       MCP_BEARER_TOKEN: 'a-token-of-enough-length-1234567890',
       LOG_LEVEL: 'error',
-      BUNDESAGENTUR_INTERVAL_MINUTES: '1',
     });
     app = await composeApp(config, createLogger({ level: 'silent' }), { fetch: network });
   }, 120_000);

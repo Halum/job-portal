@@ -21,9 +21,12 @@ const logger = createLogger({
 });
 const app = await composeApp(config, logger);
 try {
-  if (app.scheduled.length === 0)
-    console.log('no source is configured: set an interval for at least one');
-  for (const { sourceId } of app.scheduled) {
+  // The Sources of the Run schedule row that this worker can run, each once, with its Search window.
+  const { sources } = await app.pipeline.getSchedule();
+  const runnable = sources.filter((s) => app.sourceIds.includes(s));
+  if (runnable.length === 0)
+    console.log('no source to run: the run schedule names none this worker has configured');
+  for (const sourceId of runnable) {
     const run = await app.pipeline.execute(app.user.id, sourceId);
     if (run === null) {
       console.log(`${sourceId}: skipped, a run is already active`);
@@ -39,10 +42,11 @@ try {
       aiRejections,
       aiCalls,
       aiCostUsd,
+      searchWindow,
       errors,
     } = run;
     console.log(
-      `${sourceId}: ${JSON.stringify({ status, fetched, newPostings, prerankPassed, scored, tagged, aiRejections, aiCalls, aiCostUsd, errorCount: errors.length })}`,
+      `${sourceId}: ${JSON.stringify({ status, searchWindow, fetched, newPostings, prerankPassed, scored, tagged, aiRejections, aiCalls, aiCostUsd, errorCount: errors.length })}`,
     );
   }
   if (app.jsearchStats) {

@@ -54,8 +54,24 @@ describe('worker against real Postgres and Redis', () => {
   let pipeline: Pipeline;
   let worker: WorkerHandle | undefined;
   const logger = createLogger({ level: 'silent' });
-  const bundesagentur = { sourceId: 'bundesagentur', intervalMinutes: 1 };
-  const bambase = { sourceId: 'bambase', intervalMinutes: 5 };
+  /** The row is edited in the database directly, as the owner does (test literals only). */
+  const setSchedule = (runTimes: string, sources: string): Promise<unknown> =>
+    handle.db.execute(
+      `update pipeline.schedule set run_times = '${runTimes}', sources = '${sources}'`,
+    );
+  /** The schedulers as [id, cron pattern, time zone], sorted. */
+  const schedulers = async (): Promise<(string | undefined)[][]> => {
+    const connection = new Redis(redis.getConnectionUrl());
+    const queue = new Queue('pipeline', { connection });
+    const list = (await queue.getJobSchedulers()).map((s) => [
+      s.key,
+      s.pattern ?? undefined,
+      s.tz ?? undefined,
+    ]);
+    await queue.close();
+    connection.disconnect();
+    return list.sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  };
 
   beforeAll(async () => {
     [pg, redis] = await Promise.all([
@@ -74,6 +90,7 @@ describe('worker against real Postgres and Redis', () => {
   afterEach(async () => {
     await worker?.close();
     worker = undefined;
+    await setSchedule('{10:00,18:00}', '{jsearch}');
   });
 
   afterAll(async () => {
@@ -81,50 +98,76 @@ describe('worker against real Postgres and Redis', () => {
     await Promise.all([pg.stop(), redis.stop()]);
   });
 
-  const start = (sources = [bundesagentur]): Promise<WorkerHandle> =>
-    startWorker({ redisUrl: redis.getConnectionUrl(), pipeline, userId: USER, sources, logger });
+  const start = (
+    sources = ['bundesagentur', 'bambase'],
+    scheduleRecheckMs?: number,
+  ): Promise<WorkerHandle> =>
+    startWorker({
+      redisUrl: redis.getConnectionUrl(),
+      pipeline,
+      userId: USER,
+      sources,
+      logger,
+      ...(scheduleRecheckMs === undefined ? {} : { scheduleRecheckMs }),
+    });
 
-  it('runs a scheduled source through the Pipeline and stores its postings', async () => {
+  it('creates one scheduler per Source and run time of the row, a daily cron in Europe/Berlin', async () => {
+    await setSchedule('{10:00,18:30}', '{bundesagentur,bambase}');
     worker = await start();
+    expect(await schedulers()).toEqual([
+      ['bambase@10:00', '0 10 * * *', 'Europe/Berlin'],
+      ['bambase@18:30', '30 18 * * *', 'Europe/Berlin'],
+      ['bundesagentur@10:00', '0 10 * * *', 'Europe/Berlin'],
+      ['bundesagentur@18:30', '30 18 * * *', 'Europe/Berlin'],
+    ]);
+  });
 
+  it('follows a change of the row within the recheck, without a restart, and drops a Source taken out', async () => {
+    await setSchedule('{10:00}', '{bundesagentur,bambase}');
+    worker = await start(undefined, 200);
+    await setSchedule('{07:15}', '{bambase}');
+    const wanted = [['bambase@07:15', '15 7 * * *', 'Europe/Berlin']];
+    await eventually(async () => {
+      const now = await schedulers();
+      return JSON.stringify(now) === JSON.stringify(wanted) ? now : undefined;
+    });
+  });
+
+  it('skips a Source of the row the worker has not configured, and removes an old interval scheduler', async () => {
+    const connection = new Redis(redis.getConnectionUrl());
+    const queue = new Queue('pipeline', { connection });
+    await queue.upsertJobScheduler('bambase', { every: 60_000 }, { name: 'bambase' });
+    await queue.close();
+    connection.disconnect();
+    await setSchedule('{10:00}', '{bambase,jsearch}');
+    worker = await start(['bambase']);
+    expect(await schedulers()).toEqual([['bambase@10:00', '0 10 * * *', 'Europe/Berlin']]);
+  });
+
+  it('runs a tick of a Source through the Pipeline with its Search window and stores its postings', async () => {
+    await setSchedule('{10:00}', '{bundesagentur}');
+    worker = await start();
+    const connection = new Redis(redis.getConnectionUrl());
+    const queue = new Queue('pipeline', { connection });
+    await queue.add('bundesagentur', {}); // what the cron scheduler adds at a run time
+    await queue.close();
+    connection.disconnect();
     const run = await eventually(async () =>
-      (await pipeline.listRuns(USER, 10)).find((r) => r.status !== 'running'),
+      (await pipeline.listRuns(USER, 10)).find(
+        (r) => r.sourceId === 'bundesagentur' && r.status !== 'running',
+      ),
     );
     expect(run).toMatchObject({
-      sourceId: 'bundesagentur',
       status: 'completed',
+      searchWindow: 'month',
       fetched: 5,
       newPostings: 5,
       errors: [],
     });
-    expect((await discovery.listJobs(USER, {})).jobs).toHaveLength(5);
-  });
-
-  it('runs bambase on its own schedule and lists it in the run history', async () => {
-    worker = await start([bambase]);
-
-    const run = await eventually(async () =>
-      (await pipeline.listRuns(USER, 50)).find(
-        (r) => r.sourceId === 'bambase' && r.status !== 'running',
-      ),
+    const { jobs } = await discovery.listJobs(USER, { limit: 200 });
+    expect(jobs.filter((j) => j.postings.some((p) => p.sourceId === 'bundesagentur'))).toHaveLength(
+      5,
     );
-    expect(run).toMatchObject({ status: 'completed', fetched: 12, newPostings: 12, errors: [] });
-    const queue = new Queue('pipeline', { connection: new Redis(redis.getConnectionUrl()) });
-    expect((await queue.getJobSchedulers()).map((s) => [s.key, s.every])).toEqual([
-      ['bambase', 300_000],
-    ]);
-    await queue.close();
-  });
-
-  it('registers one scheduler per source, keyed by the source id', async () => {
-    worker = await start([bundesagentur, bambase]);
-    const queue = new Queue('pipeline', { connection: new Redis(redis.getConnectionUrl()) });
-    const schedulers = await queue.getJobSchedulers();
-    expect(schedulers.map((s) => [s.key, s.every]).sort()).toEqual([
-      ['bambase', 300_000],
-      ['bundesagentur', 60_000],
-    ]);
-    await queue.close();
   });
 
   it('schedules the Gone cold check next to the sources and runs it on a tick', async () => {
@@ -133,7 +176,7 @@ describe('worker against real Postgres and Redis', () => {
       redisUrl: redis.getConnectionUrl(),
       pipeline,
       userId: USER,
-      sources: [bambase],
+      sources: [],
       goneCold: {
         intervalMinutes: 1440,
         run: () => {
@@ -145,8 +188,7 @@ describe('worker against real Postgres and Redis', () => {
     });
     await eventually(() => Promise.resolve(runs > 0 ? runs : undefined));
     const queue = new Queue('pipeline', { connection: new Redis(redis.getConnectionUrl()) });
-    expect((await queue.getJobSchedulers()).map((s) => [s.key, s.every]).sort()).toEqual([
-      ['bambase', 300_000],
+    expect((await queue.getJobSchedulers()).map((s) => [s.key, s.every])).toEqual([
       ['gone-cold', 86_400_000],
     ]);
     await queue.close();
@@ -155,14 +197,6 @@ describe('worker against real Postgres and Redis', () => {
     const after = new Queue('pipeline', { connection: new Redis(redis.getConnectionUrl()) });
     expect(await after.getJobSchedulers()).toEqual([]);
     await after.close();
-  });
-
-  it('removes the scheduler of a source that is no longer configured', async () => {
-    await (await start()).close();
-    worker = await start([]);
-    const queue = new Queue('pipeline', { connection: new Redis(redis.getConnectionUrl()) });
-    expect(await queue.getJobSchedulers()).toEqual([]);
-    await queue.close();
   });
 
   it('on start fails runs older than the time bound and leaves a live run of another worker', async () => {

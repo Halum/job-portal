@@ -15,9 +15,6 @@ export class ConfigError extends Error {
 /** An empty variable counts as unset. */
 const emptyToUndefined = (v: unknown): unknown => (v === '' ? undefined : v);
 
-// An optional interval in minutes: unset or empty means the source is not scheduled.
-const optionalInterval = z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional());
-
 const optionalText = z.preprocess(emptyToUndefined, z.string().min(1).optional());
 
 // The webhook address is a secret: the message never echoes the value.
@@ -101,22 +98,16 @@ const envSchema = z
     HOST: z.string().min(1).default('127.0.0.1'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
     LOG_LEVEL: z.enum(LOG_LEVELS).default('info'),
-    // The Bundesagentur search comes from the active Targets; the source is scheduled when its interval is set.
-    BUNDESAGENTUR_INTERVAL_MINUTES: optionalInterval,
-    // Bambase needs no search criteria, so it is scheduled when its interval is set (empty counts as unset).
-    BAMBASE_INTERVAL_MINUTES: optionalInterval,
-    // JSearch (LinkedIn, Indeed and more through Google for Jobs): scheduled when the interval is set and at
-    // least one API key is. The keys are secrets, and one key serves JSearch and the LinkedIn and Indeed APIs. Each search rotates over the key slots of its pool.
-    JSEARCH_INTERVAL_MINUTES: optionalInterval,
+    // Which Sources run, and when, is the Run schedule row in the database, not the environment. A leftover
+    // *_INTERVAL_MINUTES variable of a Source is ignored like any unknown variable.
+    // JSearch (LinkedIn, Indeed and more through Google for Jobs) exists when at least one API key is set. The keys
+    // are secrets, and one key serves JSearch and the LinkedIn and Indeed APIs. Each search rotates over the key slots of its pool.
     OPENWEBNINJA_API_KEYS: keyList,
     JSEARCH_PUBLISHERS: publisherList,
     JSEARCH_COUNTRY: z.preprocess(emptyToUndefined, isoCode('country').default('de')),
     JSEARCH_LANGUAGE: z.preprocess(emptyToUndefined, isoCode('language').optional()),
-    // Company boards: each ATS is scheduled when its interval is set. Only marked boards of the
-    // Board directory are fetched, at most this many requests per second to each ATS host.
-    GREENHOUSE_INTERVAL_MINUTES: optionalInterval,
-    LEVER_INTERVAL_MINUTES: optionalInterval,
-    ASHBY_INTERVAL_MINUTES: optionalInterval,
+    // Company boards: only marked boards of the Board directory are fetched, at most this many requests per
+    // second to each ATS host.
     BOARD_REQUESTS_PER_SECOND: z.coerce.number().positive().default(2),
     // The AI runner for the AI features; unset means none run.
     AI_RUNNER: z.preprocess(
@@ -217,13 +208,6 @@ const envSchema = z
     together(['NOTIFY_WEBHOOK_URL', 'NOTIFY_TOPIC_ID']);
   });
 
-export interface IntervalConfig {
-  intervalMinutes: number;
-}
-
-const interval = (minutes: number | undefined): IntervalConfig | null =>
-  minutes === undefined ? null : { intervalMinutes: minutes };
-
 /** The configured AI runner, with only the settings that runner needs. */
 export type AiConfig =
   | {
@@ -243,13 +227,8 @@ export interface Config {
   host: string;
   port: number;
   logLevel: z.infer<typeof envSchema>['LOG_LEVEL'];
-  /** One entry per source; null means the source is not configured and is never scheduled. */
+  /** Sources that need settings; null means that Source is not configured and never runs. */
   sources: {
-    bundesagentur: IntervalConfig | null;
-    bambase: IntervalConfig | null;
-    greenhouse: IntervalConfig | null;
-    lever: IntervalConfig | null;
-    ashby: IntervalConfig | null;
     jsearch: JsearchConfig | null;
   };
   /** Minutes between Gone cold checks, an integer of at least 1. */
@@ -278,7 +257,7 @@ export interface Config {
   notifications: NotificationsConfig | null;
 }
 
-export interface JsearchConfig extends IntervalConfig {
+export interface JsearchConfig {
   /** At least one. Secrets, named by position everywhere else. */
   apiKeys: string[];
   /** Lower-case publisher names, one search per publisher, empty meaning no publisher filter. */
@@ -354,16 +333,10 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
     sources: {
-      bundesagentur: interval(e.BUNDESAGENTUR_INTERVAL_MINUTES),
-      bambase: interval(e.BAMBASE_INTERVAL_MINUTES),
-      greenhouse: interval(e.GREENHOUSE_INTERVAL_MINUTES),
-      lever: interval(e.LEVER_INTERVAL_MINUTES),
-      ashby: interval(e.ASHBY_INTERVAL_MINUTES),
       jsearch:
-        e.JSEARCH_INTERVAL_MINUTES === undefined || jsearchKeys.length === 0
+        jsearchKeys.length === 0
           ? null
           : {
-              intervalMinutes: e.JSEARCH_INTERVAL_MINUTES,
               apiKeys: jsearchKeys,
               publishers: e.JSEARCH_PUBLISHERS,
               country: e.JSEARCH_COUNTRY,

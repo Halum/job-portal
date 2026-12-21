@@ -234,7 +234,9 @@ export function createPipeline(
     const [{ longestWindow }, [last]] = await Promise.all([
       getSchedule(),
       db
-        .select({ ms: sql<string | null>`extract(epoch from now() - max(${runs.startedAt})) * 1000` })
+        .select({
+          ms: sql<string | null>`extract(epoch from now() - max(${runs.startedAt})) * 1000`,
+        })
         .from(runs)
         .where(
           and(eq(runs.userId, userId), eq(runs.sourceId, sourceId), eq(runs.status, 'completed')),

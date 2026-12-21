@@ -73,11 +73,17 @@ export const schedule = pipelineSchema.table(
   {
     id: smallint('id').primaryKey().default(1),
     /** Run times as HH:MM in Europe/Berlin; every listed Source runs at each. */
-    runTimes: text('run_times').array().notNull().default(sql`'{10:00,18:00}'`),
+    runTimes: text('run_times')
+      .array()
+      .notNull()
+      .default(sql`'{10:00,18:00}'`),
     /** The longest catch-up window: the Search window of a run never goes past it. */
     longestWindow: text('longest_window').$type<SearchWindow>().notNull().default('month'),
     /** The Source ids that run; a Source the worker has not configured is skipped with a warning. */
-    sources: text('sources').array().notNull().default(sql`'{jsearch}'`),
+    sources: text('sources')
+      .array()
+      .notNull()
+      .default(sql`'{jsearch}'`),
   },
   (t) => [
     check('schedule_one_row', sql`${t.id} = 1`),

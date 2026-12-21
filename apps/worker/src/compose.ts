@@ -30,7 +30,7 @@ import { createTracker, type Tracker } from '@job-portal/tracker';
 import { createGoneColdCheck, type GoneColdCheck } from './gone-cold';
 import { buildNotifications } from './notifications';
 import { buildSources } from './sources';
-import type { ScheduledCheck, ScheduledSource } from './worker';
+import type { ScheduledCheck } from './worker';
 
 export interface App {
   accounts: Accounts;
@@ -48,8 +48,8 @@ export interface App {
   mailSchedule: ScheduledCheck<object> | null;
   pipeline: Pipeline;
   goneCold: GoneColdCheck;
-  /** The Sources as scheduled, one entry per configured Source. */
-  scheduled: ScheduledSource[];
+  /** The ids of every Source this worker can run; the Run schedule row picks among them. */
+  sourceIds: string[];
   /** JSearch request counts per API and key position (from 1), null when JSearch is not configured. */
   jsearchStats: (() => JsearchStats) | null;
   close: () => Promise<void>;
@@ -134,7 +134,7 @@ export async function composeApp(
     },
   });
   const watchlist = createWatchlist(db);
-  const { sources, scheduled, jsearchStats } = buildSources(config, {
+  const { sources, jsearchStats } = buildSources(config, {
     matching,
     watchlist,
     fetch: limiter.fetch,
@@ -234,7 +234,7 @@ export async function composeApp(
     mailSchedule,
     pipeline,
     goneCold,
-    scheduled,
+    sourceIds: sources.map((s) => s.id),
     jsearchStats,
     close: async () => {
       limiter.close();

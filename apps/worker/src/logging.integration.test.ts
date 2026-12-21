@@ -67,7 +67,6 @@ describe('log lines of one worker run', () => {
       DATABASE_URL: pg.getConnectionUri(),
       REDIS_URL: redis.getConnectionUrl(),
       MCP_BEARER_TOKEN: 'placeholder-token-for-tests',
-      JSEARCH_INTERVAL_MINUTES: '60',
       OPENWEBNINJA_API_KEYS: KEYS.join(','),
       JSEARCH_PUBLISHERS: 'any',
       AI_RUNNER: 'openrouter',

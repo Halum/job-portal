@@ -13,7 +13,10 @@ const COVERS_MS: Record<SearchWindow, number> = {
  * The Search window of a run: the smallest window that covers the time since the last completed run, never past
  * `longest`; null (no completed run yet) means `longest`.
  */
-export function searchWindow(sinceLastCompletedMs: number | null, longest: SearchWindow): SearchWindow {
+export function searchWindow(
+  sinceLastCompletedMs: number | null,
+  longest: SearchWindow,
+): SearchWindow {
   if (sinceLastCompletedMs === null) return longest;
   const cap = SEARCH_WINDOWS.indexOf(longest);
   const fits = SEARCH_WINDOWS.findIndex((w) => COVERS_MS[w] >= sinceLastCompletedMs);

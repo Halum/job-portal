@@ -25,7 +25,7 @@ try {
     redisUrl: config.redisUrl,
     pipeline: app.pipeline,
     userId: app.user.id,
-    sources: app.scheduled,
+    sources: app.sourceIds,
     mail: app.mailSchedule,
     goneCold: { intervalMinutes: config.goneColdIntervalMinutes, run: app.goneCold.run },
     logger,
