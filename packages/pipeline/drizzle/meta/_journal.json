@@ -50,6 +50,13 @@
       "when": 1797815465120,
       "tag": "0006_aberrant_doctor_faustus",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797816277722,
+      "tag": "0007_glossy_spiral",
+      "breakpoints": true
     }
   ]
 }

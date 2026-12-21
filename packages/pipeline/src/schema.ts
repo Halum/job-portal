@@ -93,7 +93,9 @@ export const schedule = pipelineSchema.table(
     ),
     check(
       'schedule_run_times',
-      sql`array_to_string(${t.runTimes}, ',') ~ ${sql.raw(`'^(${TIME_OF_DAY}(,${TIME_OF_DAY})*)?$'`)}`,
+      // array_to_string skips NULL elements, so they are refused on their own.
+      sql`array_position(${t.runTimes}, NULL) is null and array_to_string(${t.runTimes}, ',') ~ ${sql.raw(`'^(${TIME_OF_DAY}(,${TIME_OF_DAY})*)?$'`)}`,
     ),
+    check('schedule_sources', sql`array_position(${t.sources}, NULL) is null`),
   ],
 );

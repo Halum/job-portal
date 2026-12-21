@@ -666,6 +666,13 @@ describe('pipeline against real Postgres', () => {
       await expect(
         handle.db.execute(sql`update pipeline.schedule set longest_window = 'year'`),
       ).rejects.toThrow();
+      // array_to_string skips NULL elements, so the pattern alone would let them through.
+      await expect(
+        handle.db.execute(sql`update pipeline.schedule set run_times = '{10:00,NULL}'`),
+      ).rejects.toThrow();
+      await expect(
+        handle.db.execute(sql`update pipeline.schedule set sources = '{jsearch,NULL}'`),
+      ).rejects.toThrow();
     });
   });
 });
