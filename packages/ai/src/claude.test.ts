@@ -103,9 +103,10 @@ describe('claude -p runner', () => {
     });
   });
 
-  it('output that is not JSON is a bad_output error', async () => {
+  it('output that is not JSON is a bad_output error that carries the output', async () => {
     await expect(runner().complete('FAKE_GARBAGE')).rejects.toMatchObject({
       errorClass: 'bad_output',
+      answer: 'not json at all',
     });
   });
 

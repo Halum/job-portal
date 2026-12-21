@@ -182,6 +182,14 @@ describe('Token Harbor runner', () => {
     expect(sent).toMatchObject({ model: 'vendor/model-c' });
   });
 
+  it('a body of an unexpected shape is a bad_output error that carries the whole body', async () => {
+    const body = { choices: 'x', note: 'n'.repeat(300) };
+    await expect(runner(200, body).complete('p')).rejects.toMatchObject({
+      errorClass: 'bad_output',
+      answer: JSON.stringify(body),
+    });
+  });
+
   it('a bad answer names Token Harbor', async () => {
     await expect(runner(200, { choices: 'x' }).complete('p')).rejects.toMatchObject({
       errorClass: 'bad_output',

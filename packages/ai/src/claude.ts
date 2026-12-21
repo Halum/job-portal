@@ -3,7 +3,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { z } from 'zod';
-import { AiError, SNIPPET_CHARS, type AiResult, type AiRunner, type ClaudeEffort } from './runner';
+import { AiError, type AiResult, type AiRunner, type ClaudeEffort } from './runner';
 
 export interface ClaudeOptions {
   /** Path of the claude binary, from config; tests point it at a fake. */
@@ -171,7 +171,7 @@ export function createClaudeRunner({
                 new AiError(
                   'bad_output',
                   'claude output is not the expected JSON',
-                  stdout.slice(0, SNIPPET_CHARS),
+                  stdout,
                 ),
               );
             } else {
