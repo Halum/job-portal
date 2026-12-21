@@ -123,7 +123,8 @@ const NO_BACKUP_FEATURES: ReadonlySet<AiFeature> = new Set(['mail_classify']);
 
 /**
  * `logger` gets one ai.call line per attempt, the same values as the call table plus the Job and Target of
- * the log context; an unusable job_facts or ai_merge answer is kept whole in both, a mail_classify answer never. `backup` answers when the primary fails runner-wide (isRunnerWide), with its own model: the feature
+ * the log context; an unusable job_facts or ai_merge answer is kept whole in both, a mail_classify answer
+ * never. `backup` answers when the primary fails runner-wide (isRunnerWide), with its own model: the feature
  * models are the primary's.
  */
 export function createAi(

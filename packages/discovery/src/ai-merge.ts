@@ -80,12 +80,13 @@ export interface AiMerge {
   ) => Promise<void>;
 }
 
-/** A reason over 300 characters is cut, never refused (ADR agent 0038). */
+/** A longer reason is cut, never refused (ADR agent 0038). */
+const MAX_REASON_CHARS = 300;
 const answerSchema = z.object({
   same: z.boolean(),
   reason: z
     .string()
-    .transform((s) => s.slice(0, 300))
+    .transform((s) => s.slice(0, MAX_REASON_CHARS))
     .optional(),
 });
 

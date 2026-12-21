@@ -65,6 +65,9 @@ export const WEIGHTS = {
   seniority: { listed: 15, unknown: 8, other: 0 },
 } as const;
 
+/** A longer phrase is cut, never refused (ADR agent 0038). */
+const MAX_PHRASE_CHARS = 300;
+
 export const requirementSchema = z.object({
   language: z
     .string()
@@ -76,7 +79,7 @@ export const requirementSchema = z.object({
   level: z.enum(CEFR).nullable(),
   phrase: z
     .string()
-    .transform((s) => s.slice(0, 300))
+    .transform((s) => s.slice(0, MAX_PHRASE_CHARS))
     .nullable(),
 });
 export type LanguageRequirement = z.infer<typeof requirementSchema>;
