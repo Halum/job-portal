@@ -1,14 +1,16 @@
 import type { ResolvedCriteria } from './criteria';
+import type { JobFacts } from './job-facts';
 import { distanceKm, type PlaceTable } from './places';
+import { judgeLanguage, scoreFacts, type LanguageRequirement, type RoleFamily } from './scoring';
 
 export interface MatchableJob {
   id: string;
   title: string;
   company: string | null;
   location: string | null;
-  /** The Source's own payload, searched by the prerank. */
+  /** The Source's own payload; its description is what the classification reads. */
   raw: unknown;
-  /** When the posting appeared, newest wins a prerank tie. */
+  /** When the posting appeared, for oldest first. */
   recency: Date;
 }
 
@@ -19,8 +21,11 @@ export const DROP_REASONS = [
   'blocked_company',
   'remote_not_allowed',
   'too_far',
-  'no_keyword_match',
-  'below_top_n',
+  'awaiting_facts',
+  'not_in_germany',
+  'employment_type',
+  'role_family',
+  'language',
 ] as const;
 
 /** Why a Job did not become a candidate of a Target: the first check that dropped it, with what it found. */
@@ -30,8 +35,14 @@ export type Drop =
   | { reason: 'blocked_company'; detail: { entry: string } }
   | { reason: 'remote_not_allowed'; detail: null }
   | { reason: 'too_far'; detail: { distanceKm: number; nearest: string } }
-  | { reason: 'no_keyword_match'; detail: null }
-  | { reason: 'below_top_n'; detail: { prerankScore: number; cutoffScore: number; topN: number } };
+  | { reason: 'awaiting_facts'; detail: null }
+  | { reason: 'not_in_germany'; detail: null }
+  | { reason: 'employment_type'; detail: { employmentType: JobFacts['employmentType'] } }
+  | {
+      reason: 'role_family';
+      detail: { primaryFamily: RoleFamily; secondaryFamilies: RoleFamily[] };
+    }
+  | { reason: 'language'; detail: { unmet: string[] } };
 
 export type FilterOutcome =
   | {
@@ -123,95 +134,80 @@ export function hardFilter(
   };
 }
 
-const flatten = (v: unknown, out: string[]): string[] => {
-  if (typeof v === 'string') out.push(v);
-  else if (Array.isArray(v)) v.forEach((x) => flatten(x, out));
-  else if (typeof v === 'object' && v !== null) Object.values(v).forEach((x) => flatten(x, out));
-  return out;
+/** German at an unnamed level (read as B2) when a German posting names no German requirement. */
+const IMPLIED_GERMAN: LanguageRequirement = {
+  language: 'de',
+  required: 'required',
+  level: null,
+  phrase: null,
 };
 
 /**
- * Keyword score: a keyword in the title counts 3, one anywhere else in the posting counts 1, each
- * keyword once.
+ * The checks on a classified Job's facts, after the hard filters: not in Germany, employment type (unknown
+ * passes), role family (the primary or a secondary in the list), then language (a Target with no language
+ * ability is not checked). null when the Job passes.
  */
-export function prerankScore(job: MatchableJob, keywords: string[]): number {
-  const title = job.title.toLowerCase();
-  let rest: string | undefined;
-  let score = 0;
-  for (const k of new Set(keywords.map((w) => w.trim().toLowerCase()).filter((w) => w !== ''))) {
-    if (title.includes(k)) score += 3;
-    else {
-      rest ??= flatten(job.raw, []).join(' ').toLowerCase();
-      if (rest.includes(k)) score += 1;
-    }
-  }
-  return score;
+export function factCheck(f: JobFacts, c: ResolvedCriteria): Drop | null {
+  if (f.inGermany === 'no') return { reason: 'not_in_germany', detail: null };
+  if (
+    f.employmentType !== 'unknown' &&
+    !(c.employmentTypes as readonly string[]).includes(f.employmentType)
+  )
+    return { reason: 'employment_type', detail: { employmentType: f.employmentType } };
+  if (![f.primaryFamily, ...f.secondaryFamilies].some((x) => c.roleFamilies.includes(x)))
+    return {
+      reason: 'role_family',
+      detail: { primaryFamily: f.primaryFamily, secondaryFamilies: f.secondaryFamilies },
+    };
+  const { met, unmet } = judgeLanguage(
+    c.languageAbility,
+    f.germanImplied ? [...f.languages, IMPLIED_GERMAN] : f.languages,
+  );
+  if (met === false) return { reason: 'language', detail: { unmet } };
+  return null;
 }
 
-/**
- * The top `topN` by score, newest first on a tie. With keywords a score of 0 never passes; without
- * keywords every job ties at 0 and the newest topN pass.
- */
-export function prerank<T extends { job: MatchableJob; score: number }>(
-  scored: T[],
-  topN: number,
-  hasKeywords: boolean,
-): T[] {
-  return scored
-    .filter((s) => !hasKeywords || s.score > 0)
-    .sort(
-      (a, b) =>
-        b.score - a.score ||
-        b.job.recency.getTime() - a.job.recency.getTime() ||
-        a.job.id.localeCompare(b.job.id),
-    )
-    .slice(0, topN);
-}
-
-/** One Job that passed a Target's hard filters, with its prerank score. */
+/** One Job that became a candidate of a Target, with the facts it was judged on and its fit score. */
 export interface Passed {
   job: MatchableJob;
   unknownLocation: boolean;
+  facts: JobFacts;
   score: number;
 }
 
 /**
- * Hard filters then prerank of one Target over the given Jobs: the candidates, and every other Job
- * with the first check that dropped it. The top N cut is within these Jobs only (a run's new Jobs, or
- * every stored Job on a rematch); cutoffScore is the prerank score of the last Job kept.
+ * The hard filters, then the fact checks, of one Target over the given Jobs: the candidates with their fit
+ * scores, and every other Job with the first check that dropped it. A Job past the hard filters without facts
+ * (not classified yet) is awaiting_facts.
  */
 export function matchTarget(
   jobs: MatchableJob[],
   c: ResolvedCriteria,
   places: PlaceTable,
-  topN: number,
+  facts: ReadonlyMap<string, JobFacts>,
 ): { passed: Passed[]; dropped: { job: MatchableJob; drop: Drop }[] } {
-  const keywords = c.keywords ?? [];
+  const passed: Passed[] = [];
   const dropped: { job: MatchableJob; drop: Drop }[] = [];
-  const scored: Passed[] = [];
   for (const job of jobs) {
     const outcome = hardFilter(job, c, places);
-    if (outcome.pass)
-      scored.push({
+    if (!outcome.pass) {
+      dropped.push({ job, drop: outcome.drop });
+      continue;
+    }
+    const f = facts.get(job.id);
+    if (!f) {
+      dropped.push({ job, drop: { reason: 'awaiting_facts', detail: null } });
+      continue;
+    }
+    const drop = factCheck(f, c);
+    if (drop) dropped.push({ job, drop });
+    else
+      passed.push({
         job,
         unknownLocation: outcome.unknownLocation,
-        score: prerankScore(job, keywords),
+        facts: f,
+        score: scoreFacts(f, c),
       });
-    else dropped.push({ job, drop: outcome.drop });
-  }
-  const passed = prerank(scored, topN, keywords.length > 0);
-  const kept = new Set(passed.map((p) => p.job.id));
-  // A Job is cut below the top N only when N were kept, so the last one kept always exists then.
-  const cutoffScore = passed.at(-1)?.score ?? 0;
-  for (const s of scored) {
-    if (kept.has(s.job.id)) continue;
-    dropped.push({
-      job: s.job,
-      drop:
-        keywords.length > 0 && s.score === 0
-          ? { reason: 'no_keyword_match', detail: null }
-          : { reason: 'below_top_n', detail: { prerankScore: s.score, cutoffScore, topN } },
-    });
   }
   return { passed, dropped };
 }

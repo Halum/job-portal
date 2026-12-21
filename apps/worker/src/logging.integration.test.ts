@@ -3,7 +3,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
 import { loadConfig, secretValues } from '@job-portal/config';
 import { createLogger } from '@job-portal/shared';
-import { assessmentFor } from '@job-portal/matching/testing';
+import { factsFor } from '@job-portal/matching/testing';
 import { composeApp, type App } from './compose';
 
 // One JSearch run as main.ts wires it, against a fake network, with every log line collected: the run's lines
@@ -39,7 +39,11 @@ const network = ((input: string | URL | Request) => {
       Response.json({
         model: 'vendor/model',
         choices: [
-          { message: { content: JSON.stringify(assessmentFor(85, { reasons: ['fits'] })) } },
+          {
+            message: {
+              content: JSON.stringify(factsFor()),
+            },
+          },
         ],
         usage: { prompt_tokens: 50, completion_tokens: 10, cost: 0.001 },
       }),
@@ -114,9 +118,9 @@ describe('log lines of one worker run', () => {
       'step.end:matching',
       'step.start:ai_merge',
       'step.end:ai_merge',
-      'step.start:scoring',
-      'ai.call:scoring',
-      'step.end:scoring',
+      'step.start:job_facts',
+      'ai.call:job_facts',
+      'step.end:job_facts',
       'step.start:notifications',
       'notify.send:notifications',
       'step.end:notifications',
@@ -129,16 +133,17 @@ describe('log lines of one worker run', () => {
       jobsReturned: 1,
     });
     expect(out.find((l) => l['event'] === 'ai.call')).toMatchObject({
-      feature: 'fit_score',
+      feature: 'job_facts',
       outcome: 'ok',
-      costUsd: 0.001,
       jobId: expect.any(String) as string,
-      targetId: expect.any(String) as string,
     });
     expect(out.at(-1)).toMatchObject({
       event: 'run.end',
       status: 'completed',
+      prerankPassed: 1,
       scored: 1,
+      classified: 1,
+      // One Job facts call; the fit score needs none.
       aiCostUsd: 0.001,
     });
 

@@ -36,6 +36,20 @@
       "when": 1797779629351,
       "tag": "0004_rainy_hydra",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797804935141,
+      "tag": "0005_nostalgic_green_goblin",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797806527994,
+      "tag": "0006_tense_squadron_sinister",
+      "breakpoints": true
     }
   ]
 }

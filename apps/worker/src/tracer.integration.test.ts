@@ -20,7 +20,7 @@ import {
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
 import { createMatching } from '@job-portal/matching';
-import { assessmentFor } from '@job-portal/matching/testing';
+import { factsFor } from '@job-portal/matching/testing';
 import { createPipeline } from '@job-portal/pipeline';
 import { createReview } from '@job-portal/review';
 import { createLogger } from '@job-portal/shared';
@@ -30,7 +30,7 @@ import { buildNotifications } from './notifications';
 import { startWorker, type WorkerHandle } from './worker';
 
 // Tracer bullet: a Target -> Bundesagentur search (recorded response) -> BullMQ schedule -> Pipeline
-// -> Discovery -> Matching (hard filters, prerank) -> Postgres -> MCP tools over real HTTP. Only the
+// -> Discovery -> Matching (hard filters) -> Job facts -> fit score -> Postgres -> MCP tools over real HTTP. Only the
 // Bundesagentur HTTP call is faked.
 const TOKEN = 'placeholder-token-for-tests';
 const fixtureText = readFileSync(
@@ -47,8 +47,9 @@ const fakeFetch = ((input: string) => {
   return Promise.resolve(new Response(fixtureText, { status: 200 }));
 }) as unknown as typeof fetch;
 
-// OpenRouter is faked at HTTP level: the real runner posts to a stand-in fetch.
-const fakeOpenRouter = (() =>
+// OpenRouter is faked at HTTP level: the real runner posts to a stand-in fetch. The Koch posting is classified as
+// backend work with Germany unknown (85 for the Target); every other posting has no software core (other).
+const fakeOpenRouter = ((_url: string, init?: RequestInit) =>
   Promise.resolve(
     Response.json({
       model: 'vendor/model',
@@ -56,12 +57,15 @@ const fakeOpenRouter = (() =>
         {
           message: {
             content: JSON.stringify(
-              assessmentFor(85, {
-                reasons: ['kitchen role'],
-                languages: [
-                  { language: 'de', required: 'required', level: 'B1', phrase: 'Deutsch B1' },
-                ],
-              }),
+              typeof init?.body === 'string' && init.body.includes('Koch (m/w/d)')
+                ? factsFor({
+                    inGermany: 'unknown',
+                    reasons: ['kitchen role'],
+                    languages: [
+                      { language: 'de', required: 'required', level: 'B1', phrase: 'Deutsch B1' },
+                    ],
+                  })
+                : factsFor({ primaryFamily: 'other' }),
             ),
           },
         },
@@ -166,7 +170,7 @@ describe('Bundesagentur source to MCP list_jobs', () => {
     );
     const pipeline = createPipeline(handle.db, discovery, {
       matching,
-      scoring: matching,
+      jobFacts: matching,
       ...(notifications ? { notifications } : {}),
     });
 
@@ -260,10 +264,11 @@ describe('Bundesagentur source to MCP list_jobs', () => {
         status: 'completed',
         fetched: 5,
         newPostings: 5,
-        prerankPassed: 1, // only the Koch posting matches the keyword
+        prerankPassed: 1, // only the Koch posting has a software engineering family
+        classified: 5,
         scored: 1,
         tagged: 1,
-        aiCalls: 1,
+        aiCalls: 5,
       }),
     ]);
 
@@ -302,7 +307,7 @@ describe('Bundesagentur source to MCP list_jobs', () => {
     ).structuredContent as { jobs: { id: string }[] };
     expect(byTarget.jobs.map((j) => j.id)).toEqual([koch?.id]);
 
-    // The AI score, its tag and the language judgement show in get_job; minScore filters list_jobs.
+    // The fit score and its tag show in get_job (the B1 German requirement is met at B2); minScore filters list_jobs.
     expect(detail.structuredContent).toMatchObject({
       job: {
         scores: [
@@ -310,7 +315,6 @@ describe('Bundesagentur source to MCP list_jobs', () => {
             targetId: target?.id,
             score: 85,
             tagged: true,
-            languageMet: true,
             unknownLocation: true,
             reasons: ['kitchen role'],
           },
@@ -326,7 +330,7 @@ describe('Bundesagentur source to MCP list_jobs', () => {
     expect(high.jobs).toEqual([]);
     const history = (await client.callTool({ name: 'get_run_history', arguments: {} }))
       .structuredContent as { aiTotals: { calls: number; failures: number; inputTokens: number } };
-    expect(history.aiTotals).toMatchObject({ calls: 1, failures: 0, inputTokens: 50 });
+    expect(history.aiTotals).toMatchObject({ calls: 5, failures: 0, inputTokens: 250 });
   });
 
   it('sends one digest through the webhook for the Job the run tagged, with its link', () => {

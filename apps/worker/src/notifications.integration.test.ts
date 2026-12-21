@@ -5,7 +5,7 @@ import type { Ai } from '@job-portal/ai';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { createAiMerge, createDiscovery, type Source } from '@job-portal/discovery';
 import { createMatching } from '@job-portal/matching';
-import { assessmentFor } from '@job-portal/matching/testing';
+import { factsFor } from '@job-portal/matching/testing';
 import { allMigrations } from '@job-portal/migrations';
 import { createReview } from '@job-portal/review';
 import { createLogger } from '@job-portal/shared';
@@ -45,7 +45,7 @@ describe('digest candidates and merged-away Jobs', () => {
     await container.stop();
   });
 
-  /** Two near-duplicate Jobs, both scored above the threshold; optionally merged by a confirmed AI merge. */
+  /** Two near-duplicate Jobs, both classified and scored above the threshold; optionally merged by a confirmed AI merge. */
   async function digestFor(mergeThem: boolean): Promise<string> {
     // Modules never reference the accounts table, so a fresh id is a fresh user (seedUser is one user only).
     const user = { id: randomUUID() };
@@ -62,10 +62,12 @@ describe('digest candidates and merged-away Jobs', () => {
           value: parse(
             feature === 'ai_merge'
               ? JSON.stringify({ same: true, reason: 'r' })
-              : JSON.stringify(assessmentFor(85, { reasons: ['fits'] })),
+              : JSON.stringify(factsFor({ reasons: ['fits'] })),
           ),
           model: 'vendor/model',
           costUsd: null,
+          runner: 'openrouter',
+          failed: [],
         }),
     };
     const matching = createMatching(handle.db, {
@@ -75,7 +77,7 @@ describe('digest candidates and merged-away Jobs', () => {
       defaultAlertThreshold: 70,
     });
     await matching.upsertTarget(user.id, { name: 'alpha', criteria: { keywords: ['alpha'] } });
-    await matching.score(user.id);
+    await matching.classify(user.id);
 
     if (mergeThem) {
       const merge = createAiMerge(handle.db, {

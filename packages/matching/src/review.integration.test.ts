@@ -4,7 +4,7 @@ import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import type { Ai } from '@job-portal/ai';
 import { createReview, reviewMigrations, type Review, type ReviewTx } from '@job-portal/review';
 import { createMatching, matchingMigrations, type MatchableJob, type Matching } from './index';
-import { assessmentFor } from './testing';
+import { factsFor } from './testing';
 
 const USER = '00000000-0000-4000-8000-000000000001';
 const OTHER = '00000000-0000-4000-8000-000000000002';
@@ -24,14 +24,27 @@ describe('AI fit rejections become Review items', () => {
   let review: Review;
   let matching: Matching;
   let jobs: MatchableJob[] = [];
-  let scoreFor: (prompt: string) => number = () => 50;
+  /** Whether the fake model's facts for a posting score 65 (below the default threshold of 70) or 100. */
+  let lowFor: (prompt: string) => boolean = () => true;
+  /** A backend Target: a Job with only a secondary backend family and Germany unknown scores 30 + 10 + 10 + 15. */
+  const LOW = factsFor({
+    primaryFamily: 'devops_platform',
+    secondaryFamilies: ['backend'],
+    inGermany: 'unknown',
+  });
   let model = 'vendor/model-a';
   let n = 0;
 
   const ai: Ai = {
     run(_user, _feature, prompt, parse) {
-      const text = JSON.stringify(assessmentFor(scoreFor(prompt)));
-      return Promise.resolve({ value: parse(text), model, costUsd: null });
+      const text = JSON.stringify(lowFor(prompt) ? LOW : factsFor());
+      return Promise.resolve({
+        value: parse(text),
+        model,
+        costUsd: null,
+        runner: 'openrouter',
+        failed: [],
+      });
     },
   };
   const target = async (criteria: object = {}): Promise<string> => {
@@ -39,7 +52,7 @@ describe('AI fit rejections become Review items', () => {
     return (
       await matching.upsertTarget(USER, {
         name: `t${String(n)}`,
-        criteria: { keywords: ['alpha'], ...criteria },
+        criteria: { roleFamilies: ['backend'], ...criteria },
       })
     ).id;
   };
@@ -66,12 +79,12 @@ describe('AI fit rejections become Review items', () => {
     await container.stop();
   });
 
-  it('a score below the threshold raises one item for the Job and Target with the model; at or above raises none', async () => {
+  it('a score below the threshold after a classification raises one item with the model; at or above raises none', async () => {
     jobs = [job(1), job(2)];
-    scoreFor = (p) => (p.includes('Alpha role 1') ? 60 : 75);
+    lowFor = (p) => p.includes('Alpha role 1');
     model = 'vendor/model-a';
     const id = await target();
-    const result = await matching.score(USER);
+    const result = await matching.classify(USER);
     expect(result).toMatchObject({ scored: 2, tagged: 1, rejections: 1 });
     const items = (await pending()).filter((i) => i.subject.targetId === id);
     expect(items).toHaveLength(1);
@@ -85,29 +98,32 @@ describe('AI fit rejections become Review items', () => {
 
   it('a Target threshold of 0 never rejects, and the Global default applies to a Target that sets none', async () => {
     jobs = [job(3)];
-    scoreFor = () => 15;
+    lowFor = () => true;
     const zero = await target({ alertThreshold: 0 });
-    await matching.score(USER);
-    expect((await pending()).filter((i) => i.subject.targetId === zero)).toEqual([]);
-    await matching.updateGlobalDefaults(USER, { alertThreshold: 20 });
     const inherits = await target();
-    await matching.score(USER);
+    await matching.updateGlobalDefaults(USER, { alertThreshold: 90 });
+    await matching.classify(USER);
+    expect((await pending()).filter((i) => i.subject.targetId === zero)).toEqual([]);
     expect((await pending()).filter((i) => i.subject.targetId === inherits)).toHaveLength(1);
     await matching.updateGlobalDefaults(USER, { alertThreshold: null });
   });
 
-  it('scoring again, or editing criteria, never duplicates an item', async () => {
+  it('a rematch (a Target edit or a new Target) raises no item and never duplicates one', async () => {
     jobs = [job(4)];
-    scoreFor = () => 15;
+    lowFor = () => true;
     const id = await target();
-    await matching.score(USER);
-    await matching.score(USER);
+    await matching.classify(USER);
+    await matching.classify(USER);
     await matching.upsertTarget(USER, {
       name: `t${String(n)}`,
-      criteria: { keywords: ['alpha', 'beta'] },
+      criteria: { seniorities: ['mid'] },
     });
-    expect(await matching.score(USER)).toMatchObject({ rejections: 0 });
+    const later = await target();
     expect((await pending()).filter((i) => i.subject.targetId === id)).toHaveLength(1);
+    expect((await matching.listScores(USER, J(4))).find((s) => s.targetId === later)).toMatchObject(
+      { score: 65, tagged: false },
+    );
+    expect((await pending()).filter((i) => i.subject.targetId === later)).toEqual([]);
   });
 
   it('a failed call raises nothing', async () => {
@@ -119,38 +135,107 @@ describe('AI fit rejections become Review items', () => {
     });
     jobs = [job(5)];
     const id = await target();
-    expect(await failing.score(USER)).toMatchObject({ scored: 0, rejections: 0 });
+    expect(await failing.classify(USER)).toMatchObject({ scored: 0, rejections: 0 });
     expect((await pending()).filter((i) => i.subject.targetId === id)).toEqual([]);
+  });
+
+  it('a Global defaults rematch raises no item, even when it moves a pair below the threshold', async () => {
+    jobs = [job(6)];
+    lowFor = () => true;
+    await matching.updateGlobalDefaults(USER, { alertThreshold: 0 });
+    const id = await target();
+    await matching.classify(USER);
+    expect((await pending()).filter((i) => i.subject.targetId === id)).toEqual([]);
+    // Back to the default threshold (70): the pair scores 65 now, below it.
+    await matching.updateGlobalDefaults(USER, { alertThreshold: null });
+    expect((await matching.listScores(USER, J(6))).find((s) => s.targetId === id)).toMatchObject({
+      score: 65,
+      tagged: false,
+    });
+    expect((await pending()).filter((i) => i.subject.targetId === id)).toEqual([]);
+  });
+
+  it('a run over an already classified Job that scores below the threshold raises no item', async () => {
+    jobs = [job(7)];
+    lowFor = () => true;
+    await matching.classify(OTHER); // no Target yet: the facts are stored, nothing is matched
+    jobs = [];
+    const id = (
+      await matching.upsertTarget(OTHER, { name: 'run', criteria: { roleFamilies: ['backend'] } })
+    ).id;
+    jobs = [job(7)];
+    // The Job comes back through a new Posting and becomes a candidate in a plain run.
+    expect(await matching.run(OTHER, [J(7)])).toEqual({ candidates: 1, scored: 1, tagged: 0 });
+    expect((await pending(OTHER)).filter((i) => i.subject.targetId === id)).toEqual([]);
+  });
+
+  it('a Job classified by a pass whose matching failed is matched by the next pass, raising no item', async () => {
+    jobs = [job(8)];
+    lowFor = () => true;
+    const id = (
+      await matching.upsertTarget(OTHER, { name: 'heal', criteria: { roleFamilies: ['backend'] } })
+    ).id;
+    const broken = createMatching(handle.db, {
+      loadJobs: (_u, ids) =>
+        Promise.resolve(jobs.filter((j) => ids === undefined || ids.includes(j.id))),
+      ai,
+      review: { ...review, create: () => Promise.reject(new Error('review down')) },
+      defaultAlertThreshold: 70,
+    });
+    // The facts commit per Job, then matching throws while raising the item.
+    await expect(broken.classify(OTHER)).rejects.toThrow('review down');
+    expect((await matching.listDrops(OTHER, { jobId: J(8) })).map((d) => d.reason)).toEqual([
+      'awaiting_facts',
+    ]);
+    // Nothing is left to classify, but the next pass matches the stuck Job for every active Target (this one
+    // and the Target of the test before, whose transaction rolled back too).
+    expect(await matching.classify(OTHER)).toMatchObject({
+      classified: 0,
+      calls: 0,
+      candidates: 2,
+      scored: 2,
+      tagged: 0,
+      rejections: 0,
+    });
+    expect(await matching.listDrops(OTHER, { jobId: J(8) })).toEqual([]);
+    expect((await matching.listScores(OTHER, J(8))).find((s) => s.targetId === id)).toMatchObject({
+      score: 65,
+    });
+    expect((await pending(OTHER)).filter((i) => i.subject.targetId === id)).toEqual([]);
   });
 
   describe('applying a decided item', () => {
     const rejected = async (num: number) => {
       jobs = [job(num)];
-      scoreFor = () => 25;
+      lowFor = () => true;
       const id = await target();
-      await matching.score(USER);
+      await matching.classify(USER);
       const item = (await pending()).find((i) => i.subject.targetId === id);
       if (!item) throw new Error('no item');
       return { id, item };
     };
     const tx = (fn: (t: ReviewTx) => Promise<void>): Promise<void> => handle.db.transaction(fn);
+    /** The Job's standing with one Target (earlier tests' Targets match the Job too). */
+    const standing = async (jobId: string, targetId: string) =>
+      (await matching.listScores(USER, jobId)).find((s) => s.targetId === targetId);
 
     it('a disagreement tags the Job with the Target at once, in listScores and in list_jobs filters; a confirmation changes nothing', async () => {
       const a = await rejected(10);
       const b = await rejected(11);
-      expect((await matching.listScores(USER, J(10)))[0]?.tagged).toBe(false);
+      expect((await standing(J(10), a.id))?.tagged).toBe(false);
       await tx((t) => matching.applyFitRejection(t, USER, a.item.subject, 'disagree'));
       await tx((t) => matching.applyFitRejection(t, USER, b.item.subject, 'confirm'));
-      expect((await matching.listScores(USER, J(10)))[0]).toMatchObject({
-        score: 25,
+      expect(await standing(J(10), a.id)).toMatchObject({
+        score: 65,
         tagged: true,
       });
-      expect((await matching.listScores(USER, J(11)))[0]).toMatchObject({
-        score: 25,
+      expect(await standing(J(11), b.id)).toMatchObject({
+        score: 65,
         tagged: false,
       });
       expect(await matching.listJobIds(USER, { targetId: a.id, tagged: true })).toEqual([J(10)]);
-      expect(await matching.listJobIds(USER, { targetId: a.id, tagged: false })).toEqual([]);
+      // J11 arrived later and is a candidate of the Target too, rejected by its own item.
+      expect(await matching.listJobIds(USER, { targetId: a.id, tagged: false })).toEqual([J(11)]);
       expect(await matching.listJobIds(USER, { targetId: b.id, tagged: false })).toEqual([J(11)]);
     });
 
@@ -162,7 +247,7 @@ describe('AI fit rejections become Review items', () => {
         name: `t${String(n)}`,
         criteria: { alertThreshold: 90 },
       });
-      expect((await matching.listScores(USER, J(12)))[0]?.tagged).toBe(true);
+      expect((await standing(J(12), a.id))?.tagged).toBe(true);
     });
 
     it("refuses another user's item, so it never tags", async () => {
@@ -170,7 +255,7 @@ describe('AI fit rejections become Review items', () => {
       await expect(
         tx((t) => matching.applyFitRejection(t, OTHER, a.item.subject, 'disagree')),
       ).rejects.toThrow(/not the user/);
-      expect((await matching.listScores(USER, J(13)))[0]?.tagged).toBe(false);
+      expect((await standing(J(13), a.id))?.tagged).toBe(false);
     });
 
     it('refuses a subject that is not a Job and Target pair', async () => {

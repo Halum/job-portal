@@ -13,8 +13,14 @@ export const AI_ERROR_CLASSES = [
 ] as const;
 export type AiErrorClass = (typeof AI_ERROR_CLASSES)[number];
 
-/** Characters of an unusable answer kept for the log (fit_score and ai_merge only). */
+/** Characters of an unusable answer kept for the log (job_facts and ai_merge only). */
 export const SNIPPET_CHARS = 200;
+
+/** One attempt of an AI call that failed: which runner, and how. */
+export interface FailedAttempt {
+  runner: string;
+  errorClass: AiErrorClass;
+}
 
 /** A failed AI call. The message never holds the prompt or a key, so it is safe to store and show. */
 export class AiError extends Error {
@@ -24,13 +30,15 @@ export class AiError extends Error {
     message: string,
     /** Start of an unusable answer, raised by the runner itself; logged only for features whose answers hold public job data. */
     readonly snippet?: string,
+    /** Set by Ai.run: every failed attempt of the call in order, the primary first, this error's last. */
+    readonly attempts: readonly FailedAttempt[] = [],
   ) {
     super(message);
   }
 }
 
 /** Every feature that makes AI calls, as named in the call log. */
-export const AI_FEATURES = ['fit_score', 'ai_merge', 'mail_classify'] as const;
+export const AI_FEATURES = ['job_facts', 'ai_merge', 'mail_classify'] as const;
 export type AiFeature = (typeof AI_FEATURES)[number];
 
 /** A model per feature; a feature not listed uses the runner's model. */

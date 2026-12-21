@@ -1,17 +1,4 @@
-import {
-  and,
-  asc,
-  eq,
-  gte,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  notExists,
-  notInArray,
-  or,
-  sql,
-} from 'drizzle-orm';
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, or, sql } from 'drizzle-orm';
 import { AiError, isRunnerWide, type Ai } from '@job-portal/ai';
 import type { Db } from '@job-portal/db';
 import { withLogContext } from '@job-portal/shared';
@@ -29,15 +16,20 @@ import { matchTarget, type Drop, type MatchableJob } from './filters';
 import { germanPlaces, type PlaceTable } from './places';
 import { parseSearchUrl, queryKey } from './search-url';
 import {
-  buildPrompt,
-  detectPostingLanguage,
-  parseAssessment,
-  postingDescription,
-  scoreAssessment,
-  type LanguageRequirement,
-  type ScoreFacts,
-} from './scoring';
-import { candidates, drops, globalDefaults, scores, tagOverrides, targets } from './schema';
+  buildJobFactsPrompt,
+  parseJobFacts,
+  withPostingLanguage,
+  type JobFacts,
+} from './job-facts';
+import {
+  candidates,
+  drops,
+  globalDefaults,
+  jobFacts,
+  scores,
+  tagOverrides,
+  targets,
+} from './schema';
 
 export interface TargetView {
   id: string;
@@ -81,28 +73,37 @@ export interface MatchingDeps {
   loadJobs: (userId: string, ids?: string[]) => Promise<MatchableJob[]>;
   /** Ids among `ids` that already have an application status; those are skipped. Wired by the Tracker. */
   hasApplication?: (userId: string, ids: string[]) => Promise<Set<string>>;
-  /** Used when neither the Target nor the Global defaults set prerankTopN. */
-  defaultPrerankTopN?: number;
-  /** Scores the prerank survivors; without it `score` does nothing. */
+  /** Classifies Jobs into Job facts; without it `classify` does nothing. */
   ai?: Pick<Ai, 'run'>;
-  /** Receives an item for each score below the threshold; without it nothing is raised. */
+  /** Receives an item for each score below the threshold after a classification; without it nothing is raised. */
   review?: Pick<Review, 'create'>;
   /** Used when neither the Target nor the Global defaults set alertThreshold. */
   defaultAlertThreshold?: number;
   /**
-   * Most AI calls one scoring pass makes (a throughput limit, not a spend cap): the pairs left over wait
+   * Most AI calls one classification pass makes (a throughput limit, not a spend cap): the Jobs left over wait
    * for the next pass, oldest first, so nothing is dropped. Default 50.
    */
   maxCallsPerPass?: number;
   places?: PlaceTable;
 }
 
-/** What one scoring pass did. */
-export interface ScoreResult {
-  /** Pairs that got a score. */
+/** What matching some Jobs against the active Targets did. */
+export interface MatchResult {
+  /** Job and Target pairs that became candidates. */
+  candidates: number;
+  /** Of those, the pairs that got a new fit score. */
   scored: number;
   /** Of those, the ones at or above the alert threshold (the Job is tagged with the Target). */
   tagged: number;
+}
+
+/** A Postgres array literal of uuids, bound as one parameter (drizzle spreads a JS array into many). */
+const uuidArray = (ids: string[]): string => `{${ids.join(',')}}`;
+
+/** What one classification pass did, the matching of the newly classified Jobs included. */
+export interface ClassifyResult extends MatchResult {
+  /** Jobs that got their Job facts. */
+  classified: number;
   /** Review items raised for scores below the threshold (not counting ones that already existed). */
   rejections: number;
   /** AI calls made, failed ones included. */
@@ -114,7 +115,9 @@ export interface ScoreResult {
 }
 
 /** A pass that did nothing. */
-export const emptyScoreResult = (): ScoreResult => ({
+export const emptyClassifyResult = (): ClassifyResult => ({
+  classified: 0,
+  candidates: 0,
   scored: 0,
   tagged: 0,
   rejections: 0,
@@ -122,6 +125,14 @@ export const emptyScoreResult = (): ScoreResult => ({
   costUsd: null,
   errors: [],
 });
+
+/** A classified Job's facts with the runner, model and time that produced them. */
+export interface JobFactsView {
+  facts: JobFacts;
+  runner: string;
+  model: string;
+  classifiedAt: Date;
+}
 
 /** A Job and Target pair that is tagged now and is new to a digest. */
 export interface NewTag {
@@ -139,17 +150,12 @@ export interface NewTag {
 export interface JobScore {
   targetId: string;
   targetName: string;
-  prerankScore: number;
   /** The place could not be resolved, so the radius was not checked. */
   unknownLocation: boolean;
-  /** null while unscored. */
+  /** null only for a candidate made before fit scores were computed with it. */
   score: number | null;
   reasons: string[];
   redFlags: string[];
-  languages: LanguageRequirement[];
-  languageMet: boolean | null;
-  /** The facts the score was computed from; null while unscored and for scores made before them. */
-  facts: ScoreFacts | null;
   tagged: boolean;
 }
 
@@ -162,27 +168,35 @@ export type JobDrop = Drop & {
 };
 
 export interface Matching {
-  /** Hard filters and prerank for each active Target over the given Jobs; returns how many passed in total. */
-  run: (userId: string, jobIds: string[]) => Promise<{ prerankPassed: number }>;
+  /**
+   * Hard filters and fact checks of each active Target over the given Jobs: candidates with their fit scores, a
+   * Drop reason for every other Job (awaiting_facts for a Job not classified yet). Raises no Review items.
+   */
+  run: (userId: string, jobIds: string[]) => Promise<MatchResult>;
   listTargets: (userId: string) => Promise<TargetView[]>;
   /**
    * Creates the Target or updates the one with this name; criteria keys not given keep their value, null clears one.
-   * Then rematches it over every matchable Job and replaces its candidates (a paused Target keeps none).
+   * Then rematches it over every matchable Job and replaces its candidates, Drop reasons and scores (a paused
+   * Target keeps none). A rematch raises no Review items.
    */
   upsertTarget: (userId: string, input: UpsertTargetInput) => Promise<TargetView>;
   getGlobalDefaults: (userId: string) => Promise<Criteria>;
   updateGlobalDefaults: (userId: string, patch: CriteriaPatch) => Promise<Criteria>;
-  /** Ids of the Jobs that passed the filters and prerank of a Target, for list_jobs. */
+  /** Ids of the candidates of a Target, for list_jobs. */
   listJobIds: (
     userId: string,
     filter: { targetId: string; minScore?: number; tagged?: boolean },
   ) => Promise<string[]>;
   /**
-   * Scores every unscored candidate of an active Target, oldest first, whichever run made it, so a
-   * failed pair is retried by the next pass. A pair another worker holds is skipped, so two workers
-   * never score the same pair twice. Stops after three failures in a row.
+   * Classifies the user's unclassified Jobs into Job facts (Jobs with an application status never), fewest
+   * failed attempts first then oldest, up to the per-pass call limit; stops after the runner fails three
+   * times in a row. Then matches every active Target over the Jobs it classified (replacing their awaiting_facts
+   * Drop reasons) and raises an ai_fit_rejection item for each new score below the threshold. Without an AI
+   * runner it does nothing.
    */
-  score: (userId: string) => Promise<ScoreResult>;
+  classify: (userId: string) => Promise<ClassifyResult>;
+  /** The Job's facts; null while it is unclassified. */
+  getJobFacts: (userId: string, jobId: string) => Promise<JobFactsView | null>;
   /**
    * Applies a decided ai_fit_rejection item inside the decision's transaction: a disagreement tags the Job
    * with the Target (a stored override, so the tag survives threshold edits), a confirmation changes nothing.
@@ -216,7 +230,6 @@ export interface Matching {
   textQueries: (userId: string) => Promise<TextQuery[]>;
 }
 
-const DEFAULT_TOP_N = 20;
 const DEFAULT_ALERT_THRESHOLD = 70;
 const DEFAULT_MAX_CALLS_PER_PASS = 50;
 /** A dead runner fails every call; this many runner-wide failures in a row end the pass. */
@@ -234,7 +247,6 @@ export function createMatching(
   {
     loadJobs,
     hasApplication,
-    defaultPrerankTopN = DEFAULT_TOP_N,
     ai,
     review,
     defaultAlertThreshold = DEFAULT_ALERT_THRESHOLD,
@@ -294,12 +306,41 @@ export function createMatching(
     };
   };
 
-  /** The hard filters and prerank of a Target, with the Drop reason of every Job that did not pass. */
+  /** The classified facts (with the model that answered) of the given Jobs, or of every Job of the user. */
+  const factsOf = async (
+    q: Pick<Db, 'select'>,
+    userId: string,
+    jobIds?: string[],
+  ): Promise<Map<string, { facts: JobFacts; model: string }>> => {
+    if (jobIds?.length === 0) return new Map();
+    const rows = await q
+      .select({ jobId: jobFacts.jobId, facts: jobFacts.facts, model: jobFacts.model })
+      .from(jobFacts)
+      .where(
+        and(
+          eq(jobFacts.userId, userId),
+          isNotNull(jobFacts.facts),
+          jobIds === undefined
+            ? undefined
+            : sql`${jobFacts.jobId} = any(${uuidArray(jobIds)}::uuid[])`,
+        ),
+      );
+    return new Map(
+      // A classified row always has its model: classify writes both in one update.
+      rows.flatMap((r) =>
+        r.facts && r.model !== null ? [[r.jobId, { facts: r.facts, model: r.model }] as const] : [],
+      ),
+    );
+  };
+
+  /** The hard filters and fact checks of a Target, with the Drop reason of every Job that did not pass. */
   const matchFor = (
     c: ResolvedCriteria,
     { jobs, applied }: Awaited<ReturnType<typeof matchable>>,
+    facts: ReadonlyMap<string, { facts: JobFacts }>,
   ) => {
-    const { passed, dropped } = matchTarget(jobs, c, table, c.prerankTopN ?? defaultPrerankTopN);
+    const byJob = new Map([...facts].map(([id, f]) => [id, f.facts]));
+    const { passed, dropped } = matchTarget(jobs, c, table, byJob);
     const already: Drop = { reason: 'already_applied', detail: null };
     return {
       passed,
@@ -311,29 +352,70 @@ export function createMatching(
   };
 
   /**
-   * Stores a Target's outcome: new candidates, their Drop rows removed, and a Drop row (replacing an
-   * older one) for each dropped Job that is not a candidate already (a run sees only new Jobs, and an
-   * older pass stands until a rematch).
+   * Stores a Target's outcome: new candidates with their fit scores, their Drop rows removed, and a Drop row
+   * (replacing an older one) for each dropped Job that is not a candidate already (a run sees only new Jobs, and
+   * an older pass stands until a rematch). With `raise` (the model that classified each Job, given only after a
+   * classification) a new score below the threshold raises an ai_fit_rejection item in the same transaction.
    */
   const store = async (
     tx: Pick<Db, 'insert' | 'delete' | 'select'>,
     userId: string,
-    targetId: string,
+    target: TargetView,
+    globals: Criteria,
     { passed, dropped }: ReturnType<typeof matchFor>,
-  ): Promise<void> => {
+    raise?: ReadonlyMap<string, { model: string }>,
+  ): Promise<MatchResult & { rejections: number }> => {
+    const out = { candidates: 0, scored: 0, tagged: 0, rejections: 0 };
+    const targetId = target.id;
     if (passed.length > 0) {
-      await tx
-        .insert(candidates)
+      // Counted only when new: a Job that is already a candidate (seen again through a new Posting) is not.
+      out.candidates = (
+        await tx
+          .insert(candidates)
+          .values(
+            passed.map((s) => ({
+              userId,
+              targetId,
+              jobId: s.job.id,
+              unknownLocation: s.unknownLocation,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ jobId: candidates.jobId })
+      ).length;
+      // The fit score is computed in code whenever a Job becomes a candidate (ADR agent 0034).
+      const inserted = await tx
+        .insert(scores)
         .values(
           passed.map((s) => ({
             userId,
             targetId,
             jobId: s.job.id,
-            prerankScore: s.score,
-            unknownLocation: s.unknownLocation,
+            score: s.score,
+            reasons: s.facts.reasons,
+            redFlags: s.facts.redFlags,
           })),
         )
-        .onConflictDoNothing();
+        .onConflictDoNothing()
+        .returning({ jobId: scores.jobId, score: scores.score });
+      const threshold = thresholdOf(globals, target.criteria);
+      for (const row of inserted) {
+        out.scored += 1;
+        // Only the score is stored: the tag is derived when read (see listScores). This count is the run's.
+        if (row.score >= threshold) out.tagged += 1;
+        else if (review && raise?.has(row.jobId)) {
+          const item = await review.create(
+            userId,
+            {
+              kind: 'ai_fit_rejection',
+              subject: { jobId: row.jobId, targetId },
+              model: raise.get(row.jobId)?.model ?? 'unknown',
+            },
+            tx,
+          );
+          if (item.created) out.rejections += 1;
+        }
+      }
       await tx.delete(drops).where(
         and(
           eq(drops.targetId, targetId),
@@ -376,11 +458,13 @@ export function createMatching(
           },
         });
     }
+    return out;
   };
 
   /**
-   * Jobs stored before an edit never reach `run` again, so an edited Target is matched over all of them
-   * and its candidates replaced. The caller holds the Target's row lock and runs this in its transaction.
+   * Jobs stored before an edit never reach `run` again, so an edited Target is matched over all of them and its
+   * candidates, Drop reasons and scores replaced (role families and seniorities change the scores). Raises no
+   * Review items. The caller holds the Target's row lock and runs this in its transaction.
    */
   const rematch = async (
     tx: Pick<Db, 'insert' | 'delete' | 'select'>,
@@ -389,35 +473,74 @@ export function createMatching(
     target: typeof targets.$inferSelect,
   ): Promise<void> => {
     await tx.delete(candidates).where(eq(candidates.targetId, target.id));
+    await tx.delete(scores).where(eq(scores.targetId, target.id));
     await tx.delete(drops).where(eq(drops.targetId, target.id));
     if (target.paused) return;
+    const t = view(globals, target);
     await store(
       tx,
       userId,
-      target.id,
-      matchFor(view(globals, target).resolved, await matchable(userId)),
+      t,
+      globals,
+      matchFor(t.resolved, await matchable(userId), await factsOf(tx, userId)),
     );
+  };
+
+  /** Matches each active Target over the Jobs, each under its Target row lock, and sums the counts. */
+  const matchActive = async (
+    userId: string,
+    jobs: Awaited<ReturnType<typeof matchable>>,
+    facts: ReadonlyMap<string, { facts: JobFacts; model: string }>,
+    raise: boolean,
+  ): Promise<MatchResult & { rejections: number }> => {
+    const total = { candidates: 0, scored: 0, tagged: 0, rejections: 0 };
+    const globals = await getGlobals(userId);
+    for (const { id } of await activeTargets(userId)) {
+      // The Target row lock keeps a run from adding candidates computed from criteria a concurrent
+      // edit has just replaced; the criteria are read again under the lock.
+      const counts = await db.transaction(async (tx) => {
+        const [row] = await tx.select().from(targets).where(eq(targets.id, id)).for('update');
+        if (!row || row.paused) return null;
+        const t = view(globals, row);
+        return store(
+          tx,
+          userId,
+          t,
+          globals,
+          matchFor(t.resolved, jobs, facts),
+          raise ? facts : undefined,
+        );
+      });
+      if (!counts) continue;
+      total.candidates += counts.candidates;
+      total.scored += counts.scored;
+      total.tagged += counts.tagged;
+      total.rejections += counts.rejections;
+    }
+    return total;
   };
 
   return {
     async run(userId, jobIds) {
-      if (jobIds.length === 0) return { prerankPassed: 0 };
+      const none = { candidates: 0, scored: 0, tagged: 0 };
+      if (jobIds.length === 0) return none;
       const jobs = await matchable(userId, jobIds);
-      if (jobs.jobs.length === 0 && jobs.applied.length === 0) return { prerankPassed: 0 };
-      const globals = await getGlobals(userId);
-      let prerankPassed = 0;
-      for (const { id } of await activeTargets(userId)) {
-        // The Target row lock keeps a run from adding candidates computed from criteria a concurrent
-        // edit has just replaced; the criteria are read again under the lock.
-        prerankPassed += await db.transaction(async (tx) => {
-          const [row] = await tx.select().from(targets).where(eq(targets.id, id)).for('update');
-          if (!row || row.paused) return 0;
-          const outcome = matchFor(view(globals, row).resolved, jobs);
-          await store(tx, userId, id, outcome);
-          return outcome.passed.length;
-        });
-      }
-      return { prerankPassed };
+      if (jobs.jobs.length === 0 && jobs.applied.length === 0) return none;
+      const {
+        candidates: c,
+        scored,
+        tagged,
+      } = await matchActive(
+        userId,
+        jobs,
+        await factsOf(
+          db,
+          userId,
+          jobs.jobs.map((j) => j.id),
+        ),
+        false,
+      );
+      return { candidates: c, scored, tagged };
     },
 
     async listTargets(userId) {
@@ -558,14 +681,10 @@ export function createMatching(
       return rows.map(({ c, t, s, o }) => ({
         targetId: c.targetId,
         targetName: t.name,
-        prerankScore: c.prerankScore,
         unknownLocation: c.unknownLocation,
         score: s?.score ?? null,
         reasons: s?.reasons ?? [],
         redFlags: s?.redFlags ?? [],
-        languages: s?.languages ?? [],
-        languageMet: s?.languageMet ?? null,
-        facts: s?.facts ?? null,
         tagged: o !== null || (s !== null && s.score >= thresholdOf(globals, read(t.criteria))),
       }));
     },
@@ -642,136 +761,163 @@ export function createMatching(
       await tx.insert(tagOverrides).values({ userId, targetId, jobId }).onConflictDoNothing();
     },
 
-    async score(userId) {
-      const result = emptyScoreResult();
+    async classify(userId) {
+      const result = emptyClassifyResult();
       if (!ai) return result;
-      const globals = await getGlobals(userId);
-      /** Candidates this pass has already looked at, so a failed or skipped one is not picked again. */
+      // ponytail: loads every matchable Job each pass to find the ones without a row; an ids-only loader
+      // from Discovery if the Job count makes this slow.
+      const { jobs } = await matchable(userId);
+      const byId = new Map(jobs.map((j) => [j.id, j]));
+      for (let i = 0; i < jobs.length; i += DROP_CHUNK) {
+        await db
+          .insert(jobFacts)
+          .values(
+            jobs
+              .slice(i, i + DROP_CHUNK)
+              .map((j) => ({ userId, jobId: j.id, jobSeenAt: j.recency })),
+          )
+          .onConflictDoNothing();
+      }
+      // Jobs classified by an earlier pass whose matching never ran (it threw, or the worker stopped between the
+      // commits and the match) still carry awaiting_facts: match them first, raising no Review item.
+      const stuck = (
+        await db
+          .selectDistinct({ jobId: drops.jobId })
+          .from(drops)
+          .innerJoin(
+            jobFacts,
+            and(eq(jobFacts.userId, drops.userId), eq(jobFacts.jobId, drops.jobId)),
+          )
+          .where(
+            and(
+              eq(drops.userId, userId),
+              eq(drops.reason, 'awaiting_facts'),
+              isNotNull(jobFacts.facts),
+            ),
+          )
+      ).flatMap(({ jobId }) => byId.get(jobId) ?? []);
+      if (stuck.length > 0) {
+        const healed = await matchActive(
+          userId,
+          { jobs: stuck, applied: [] },
+          await factsOf(
+            db,
+            userId,
+            stuck.map((j) => j.id),
+          ),
+          false,
+        );
+        result.candidates += healed.candidates;
+        result.scored += healed.scored;
+        result.tagged += healed.tagged;
+      }
+      const ids = [...byId.keys()];
       const seen: string[] = [];
-      /** Failures in a row that say the runner is down (key, cap, login, network); a bad answer for one posting does not count. */
+      const classifiedIds: string[] = [];
       let runnerFailuresInARow = 0;
-      while (runnerFailuresInARow < MAX_CONSECUTIVE_FAILURES && result.calls < maxCallsPerPass) {
-        // The row lock is held through the AI call: it keeps a second worker off this pair and is
-        // released by the database if this worker dies. ponytail: one connection per call in flight;
-        // a lease column (claimed_at) would free the connection during the call if the pool ever runs short.
+      while (
+        ids.length > 0 &&
+        runnerFailuresInARow < MAX_CONSECUTIVE_FAILURES &&
+        result.calls < maxCallsPerPass
+      ) {
+        // The row lock is held through the AI call, as scoring does: a second worker skips this Job, and the
+        // database frees it if this worker dies.
         const step = await db.transaction(
-          async (tx): Promise<'none' | 'skipped' | 'scored' | 'pair_failed' | 'runner_failed'> => {
+          async (
+            tx,
+          ): Promise<'none' | 'skipped' | 'classified' | 'job_failed' | 'runner_failed'> => {
             const [picked] = await tx
-              .select()
-              .from(candidates)
+              .select({ id: jobFacts.id, jobId: jobFacts.jobId })
+              .from(jobFacts)
               .where(
                 and(
-                  eq(candidates.userId, userId),
-                  inArray(
-                    candidates.targetId,
-                    tx.select({ id: targets.id }).from(targets).where(eq(targets.paused, false)),
-                  ),
-                  seen.length > 0 ? notInArray(candidates.id, seen) : undefined,
-                  notExists(
-                    tx
-                      .select({ one: sql`1` })
-                      .from(scores)
-                      .where(
-                        and(
-                          eq(scores.targetId, candidates.targetId),
-                          eq(scores.jobId, candidates.jobId),
-                        ),
-                      ),
-                  ),
+                  eq(jobFacts.userId, userId),
+                  isNull(jobFacts.facts),
+                  // One array literal parameter, so any number of Jobs fits in the query.
+                  sql`${jobFacts.jobId} = any(${uuidArray(ids)}::uuid[])`,
+                  seen.length > 0
+                    ? sql`not (${jobFacts.id} = any(${uuidArray(seen)}::uuid[]))`
+                    : undefined,
                 ),
               )
-              // Pairs that failed on their own go behind the ones that have not, then oldest first, so a
-              // posting the model cannot answer never starves the newer ones.
-              .orderBy(asc(candidates.attempts), asc(candidates.createdAt), asc(candidates.id))
+              .orderBy(asc(jobFacts.attempts), asc(jobFacts.jobSeenAt), asc(jobFacts.id))
               .limit(1)
               .for('update', { skipLocked: true });
             if (!picked) return 'none';
             seen.push(picked.id);
-            const [target] = await tx.select().from(targets).where(eq(targets.id, picked.targetId));
-            if (!target) return 'skipped';
-            // The lock does not see a score another worker committed after our query began: look again.
-            const [already] = await tx
-              .select({ id: scores.id })
-              .from(scores)
-              .where(and(eq(scores.targetId, picked.targetId), eq(scores.jobId, picked.jobId)));
-            if (already) return 'skipped';
-            const [job] = (await matchable(userId, [picked.jobId])).jobs;
+            const job = byId.get(picked.jobId);
             if (!job) return 'skipped';
-            const targetCriteria = read(target.criteria);
-            const criteria = resolveCriteria(globals, targetCriteria);
             result.calls += 1;
-            let assessed;
+            let answered;
             try {
-              // The Job and Target reach the ai.call log line through the log context.
-              assessed = await withLogContext(
-                { jobId: picked.jobId, targetId: picked.targetId },
-                () => ai.run(userId, 'fit_score', buildPrompt(criteria, job), parseAssessment),
+              answered = await withLogContext({ jobId: picked.jobId }, () =>
+                ai.run(userId, 'job_facts', buildJobFactsPrompt(job), parseJobFacts),
               );
             } catch (err) {
               const cls = err instanceof AiError ? err.errorClass : 'request';
-              result.errors.push(`fit score failed (${cls}) for a Job and Target`);
+              // One line per failed attempt, naming its runner: the Pipeline opens ai:<runner>:<class> from it.
+              const attempts = err instanceof AiError ? err.attempts : [];
+              if (attempts.length === 0) result.errors.push(`job facts failed (${cls}) for a Job`);
+              for (const f of attempts)
+                result.errors.push(`job facts failed (${f.errorClass}) on ${f.runner} for a Job`);
               if (isRunnerWide(cls)) return 'runner_failed';
               await tx
-                .update(candidates)
-                .set({ attempts: sql`${candidates.attempts} + 1` })
-                .where(eq(candidates.id, picked.id));
-              return 'pair_failed';
+                .update(jobFacts)
+                .set({ attempts: sql`${jobFacts.attempts} + 1` })
+                .where(eq(jobFacts.id, picked.id));
+              return 'job_failed';
             }
-            // null stays null (unknown) until some call reports a cost; 0 is a real cost.
-            if (assessed.costUsd !== null)
-              result.costUsd = (result.costUsd ?? 0) + assessed.costUsd;
-            // The model extracts facts; the score is computed from them in code (ADR agent 0034).
-            const a = assessed.value;
-            const postingLanguage = detectPostingLanguage(postingDescription(job.raw) ?? '');
-            const outcome = scoreAssessment(a, criteria, postingLanguage);
-            const { score } = outcome;
+            // The backup answered: the primary's failed attempt still opens its failure type.
+            for (const f of answered.failed)
+              result.errors.push(`job facts failed (${f.errorClass}) on ${f.runner} for a Job`);
+            if (answered.costUsd !== null)
+              result.costUsd = (result.costUsd ?? 0) + answered.costUsd;
             await tx
-              .insert(scores)
-              .values({
-                userId,
-                targetId: picked.targetId,
-                jobId: picked.jobId,
-                score,
-                reasons: a.reasons,
-                redFlags: outcome.redFlags,
-                languages: outcome.languages,
-                languageMet: outcome.languageMet,
-                facts: {
-                  roleMatch: a.roleMatch,
-                  seniority: a.seniority,
-                  employmentType: a.employmentType,
-                  workMode: a.workMode,
-                  inGermany: a.inGermany,
-                  yearsRequired: a.yearsRequired,
-                  postingLanguage,
-                  germanImplied: outcome.germanImplied,
-                },
+              .update(jobFacts)
+              .set({
+                facts: withPostingLanguage(answered.value, job),
+                runner: answered.runner,
+                model: answered.model,
+                classifiedAt: sql`now()`,
               })
-              .onConflictDoNothing();
-            result.scored += 1;
-            // Only the score is stored: the tag is derived when read (see listScores). This count is the run's.
-            if (score >= thresholdOf(globals, targetCriteria)) {
-              result.tagged += 1;
-            } else if (review) {
-              // Same transaction as the score: a crash cannot leave a rejected pair without its item.
-              const item = await review.create(
-                userId,
-                {
-                  kind: 'ai_fit_rejection',
-                  subject: { jobId: picked.jobId, targetId: picked.targetId },
-                  model: assessed.model,
-                },
-                tx,
-              );
-              if (item.created) result.rejections += 1;
-            }
-            return 'scored';
+              .where(eq(jobFacts.id, picked.id));
+            result.classified += 1;
+            classifiedIds.push(picked.jobId);
+            return 'classified';
           },
         );
         if (step === 'none') break;
         runnerFailuresInARow = step === 'runner_failed' ? runnerFailuresInARow + 1 : 0;
       }
+      if (classifiedIds.length > 0) {
+        // The newly classified Jobs are matched now, replacing their awaiting_facts Drop reasons.
+        const matched = await matchActive(
+          userId,
+          { jobs: classifiedIds.flatMap((id) => byId.get(id) ?? []), applied: [] },
+          await factsOf(db, userId, classifiedIds),
+          true,
+        );
+        result.candidates += matched.candidates;
+        result.scored += matched.scored;
+        result.tagged += matched.tagged;
+        result.rejections = matched.rejections;
+      }
       return result;
+    },
+
+    async getJobFacts(userId, jobId) {
+      const [row] = await db
+        .select()
+        .from(jobFacts)
+        .where(and(eq(jobFacts.userId, userId), eq(jobFacts.jobId, jobId)));
+      if (!row?.facts || row.runner === null || row.model === null || row.classifiedAt === null)
+        return null;
+      return {
+        facts: row.facts,
+        runner: row.runner,
+        model: row.model,
+        classifiedAt: row.classifiedAt,
+      };
     },
 
     async searchQueries(userId) {

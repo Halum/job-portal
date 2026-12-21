@@ -25,9 +25,9 @@ describe('loadConfig', () => {
         ashby: null,
         jsearch: null,
       },
-      prerankTopN: 20,
       boardRequestsPerSecond: 2,
       ai: null,
+      aiBackup: null,
       aiMaxCallsPerRun: 50,
       aiMergeJaccard: 0.6,
       aiMergeMaxCallsPerRun: 20,
@@ -202,16 +202,6 @@ describe('loadConfig', () => {
     });
   });
 
-  describe('prerank default', () => {
-    it('defaults to 20, reads an override, and needs an integer of at least 1', () => {
-      expect(loadConfig(valid).prerankTopN).toBe(20);
-      expect(loadConfig({ ...valid, PRERANK_TOP_N: '5' }).prerankTopN).toBe(5);
-      for (const bad of ['0', '-1', '1.5', 'abc']) {
-        expect(() => loadConfig({ ...valid, PRERANK_TOP_N: bad })).toThrow('PRERANK_TOP_N');
-      }
-    });
-  });
-
   describe('bambase source', () => {
     it('is not scheduled until its interval is set, and an empty value counts as unset', () => {
       expect(loadConfig(valid).sources.bambase).toBeNull();
@@ -321,9 +311,9 @@ describe('loadConfig', () => {
 
       it('reads feature=model pairs for a chat completions runner, spaces trimmed', () => {
         expect(
-          loadConfig({ ...th, AI_FEATURE_MODELS: 'fit_score=vendor/a, mail_classify = vendor/b' })
+          loadConfig({ ...th, AI_FEATURE_MODELS: 'job_facts=vendor/a, mail_classify = vendor/b' })
             .ai,
-        ).toMatchObject({ featureModels: { fit_score: 'vendor/a', mail_classify: 'vendor/b' } });
+        ).toMatchObject({ featureModels: { job_facts: 'vendor/a', mail_classify: 'vendor/b' } });
         const or = {
           ...valid,
           AI_RUNNER: 'openrouter',
@@ -341,21 +331,27 @@ describe('loadConfig', () => {
         });
       });
 
-      it.each(['fit_scor=vendor/a', 'fit_score', 'fit_score=', 'fit_score=a,fit_score=b'])(
+      it.each(['job_fact=vendor/a', 'job_facts', 'job_facts=', 'job_facts=a,job_facts=b'])(
         'rejects %s, naming the entry',
         (bad) => {
           expect(() => loadConfig({ ...th, AI_FEATURE_MODELS: bad })).toThrow(
-            /AI_FEATURE_MODELS: .*fit_scor/,
+            /AI_FEATURE_MODELS: .*job_fact/,
           );
         },
       );
+
+      it('refuses fit_score, removed with the fit score call: the env file must name job_facts', () => {
+        expect(() => loadConfig({ ...th, AI_FEATURE_MODELS: 'fit_score=vendor/a' })).toThrow(
+          'AI_FEATURE_MODELS: unknown feature in fit_score=vendor/a',
+        );
+      });
 
       it('is refused with the claude runner', () => {
         const env = {
           ...valid,
           AI_RUNNER: 'claude',
           CLAUDE_MODEL: 'sonnet',
-          AI_FEATURE_MODELS: 'fit_score=opus',
+          AI_FEATURE_MODELS: 'job_facts=opus',
         };
         expect(() => loadConfig(env)).toThrow(
           'AI_FEATURE_MODELS: not supported when AI_RUNNER is claude',
@@ -404,6 +400,51 @@ describe('loadConfig', () => {
       [{ AI_RUNNER: 'gpt' }, 'AI_RUNNER'],
     ])('rejects %j, naming %s', (extra, name) => {
       expect(() => loadConfig({ ...valid, ...extra })).toThrow(name);
+    });
+  });
+
+  describe('backup AI runner', () => {
+    const th = {
+      ...valid,
+      AI_RUNNER: 'tokenharbor',
+      TOKENHARBOR_API_KEY: 'k',
+      TOKENHARBOR_MODEL: 'm',
+    };
+
+    it('is off until its key and model are set', () => {
+      expect(loadConfig(th).aiBackup).toBeNull();
+      expect(
+        loadConfig({ ...th, AI_BACKUP_OPENROUTER_API_KEY: '', AI_BACKUP_OPENROUTER_MODEL: '' })
+          .aiBackup,
+      ).toBeNull();
+    });
+
+    it('reads an OpenRouter backup with its own key and model', () => {
+      const config = loadConfig({
+        ...th,
+        AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
+        AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
+        AI_FEATURE_MODELS: 'ai_merge=vendor/feature',
+      });
+      expect(config.aiBackup).toEqual({ apiKey: 'placeholder-backup-key', model: 'vendor/backup' });
+    });
+
+    it.each([
+      [{ AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key' }, 'AI_BACKUP_OPENROUTER_MODEL'],
+      [{ AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup' }, 'AI_BACKUP_OPENROUTER_API_KEY'],
+    ])('needs both: %j fails naming %s', (extra, name) => {
+      expect(() => loadConfig({ ...th, ...extra })).toThrow(name);
+      expect(() => loadConfig({ ...th, ...extra })).not.toThrow('placeholder-backup-key');
+    });
+
+    it('is refused without AI_RUNNER', () => {
+      expect(() =>
+        loadConfig({
+          ...valid,
+          AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
+          AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
+        }),
+      ).toThrow('AI_BACKUP_OPENROUTER_API_KEY: only with AI_RUNNER set');
     });
   });
 
@@ -586,6 +627,8 @@ describe('secretValues', () => {
       AI_RUNNER: 'openrouter',
       OPENROUTER_API_KEY: 'placeholder-ai-key',
       OPENROUTER_MODEL: 'vendor/model',
+      AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
+      AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
       JSEARCH_INTERVAL_MINUTES: '60',
       OPENWEBNINJA_API_KEYS: 'test-key-1,test-key-2',
       GMAIL_CLIENT_ID: 'placeholder-client-id',
@@ -601,6 +644,7 @@ describe('secretValues', () => {
         valid.MCP_BEARER_TOKEN,
         'owner@example.invalid',
         'placeholder-ai-key',
+        'placeholder-backup-key',
         'test-key-1',
         'test-key-2',
         'placeholder-client-id',

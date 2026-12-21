@@ -73,7 +73,8 @@ export async function composeApp(
   const user = await accounts.seedUser(config.seedUserEmail);
 
   // Targets decide what the Bundesagentur search asks for; Discovery supplies the Jobs Matching may look at.
-  // The AI runner is chosen by config, with no fallback to the other one; without one nothing is scored.
+  // The AI runner is chosen by config; without one no Job is classified, so nothing becomes a candidate. An optional OpenRouter backup answers a
+  // job feature when it fails runner-wide, logged and alerted under its own runner name.
   const runner: AiRunner | null =
     config.ai === null
       ? null
@@ -86,6 +87,15 @@ export async function composeApp(
             model: config.ai.model,
             ...net,
           });
+  const backup: AiRunner | undefined =
+    runner !== null && config.aiBackup
+      ? createOpenRouterRunner({
+          name: 'openrouter',
+          apiKey: config.aiBackup.apiKey,
+          model: config.aiBackup.model,
+          ...net,
+        })
+      : undefined;
   const aiLog = createAiLog(db);
   const ai =
     runner === null
@@ -95,6 +105,7 @@ export async function composeApp(
           runner,
           config.ai?.runner === 'claude' ? {} : config.ai?.featureModels,
           logger,
+          backup,
         );
   const review = createReview(db);
   // A Job with any application status is skipped by matching (hasApplication, from the Tracker).
@@ -110,7 +121,6 @@ export async function composeApp(
     maxCallsPerPass: config.aiMaxCallsPerRun,
     loadJobs: (userId, ids) => discovery.listMatchable(userId, ids),
     hasApplication,
-    defaultPrerankTopN: config.prerankTopN,
   });
 
   // Company boards: only marked boards of the Board directory (narrowed by the user's Watchlist) are fetched,
@@ -190,7 +200,7 @@ export async function composeApp(
   const pipeline = createPipeline(db, discovery, {
     log: logger,
     matching,
-    ...(ai ? { scoring: matching, aiMerge } : {}),
+    ...(ai ? { jobFacts: matching, aiMerge } : {}),
     ...(notifications ? { notifications } : {}),
     ...(config.ai ? { aiRunnerName: config.ai.runner } : {}),
   });

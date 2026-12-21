@@ -13,6 +13,7 @@ import { ADD_JOB_LIMITS, createBundesagenturSource, createDiscovery } from '@job
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
 import { createMatching } from '@job-portal/matching';
+import { factsFor } from '@job-portal/matching/testing';
 import { createPipeline } from '@job-portal/pipeline';
 import { createTracker } from '@job-portal/tracker';
 import { createReview } from '@job-portal/review';
@@ -58,7 +59,19 @@ describe('MCP endpoint over real HTTP', () => {
         const states = await tracker.getStates(u, ids);
         return new Set(ids.filter((id) => states.get(id)?.applicationStatus != null));
       },
+      // Every Job is classified as a backend Job in Germany, so Targets match by their own criteria.
+      ai: {
+        run: (_u, _feature, _prompt, parse) =>
+          Promise.resolve({
+            value: parse(JSON.stringify(factsFor())),
+            runner: 'openrouter',
+            model: 'vendor/model',
+            costUsd: null,
+            failed: [],
+          }),
+      },
     });
+    await matching.classify(userId);
     deps = {
       checkDatabase: () => pingDb(handle.db),
       documents: createDocuments(handle.db),
@@ -681,9 +694,53 @@ describe('MCP endpoint over real HTTP', () => {
       expect(defaults.defaults).toMatchObject({ radiusKm: 7, exclusionWords: ['Spam'] });
     });
 
+    it('takes role families, employment types and seniorities on Targets and Global defaults', async () => {
+      await call('update_global_defaults', {
+        criteria: { roleFamilies: ['backend', 'other'], employmentTypes: ['gig'] },
+      });
+      await call('upsert_target', {
+        name: 'facts target',
+        criteria: { roleFamilies: ['ai_ml'], seniorities: ['junior', 'mid'] },
+      });
+      const listed = (await call('list_targets', {})).structuredContent as { targets: TargetOut[] };
+      const target = listed.targets.find((t) => t.name === 'facts target');
+      expect(target?.criteria).toMatchObject({
+        roleFamilies: ['ai_ml'],
+        employmentTypes: null,
+        seniorities: ['junior', 'mid'],
+      });
+      expect(target?.resolved).toMatchObject({
+        roleFamilies: ['ai_ml'],
+        employmentTypes: ['gig'],
+        seniorities: ['junior', 'mid'],
+      });
+      const defaults = (await call('get_global_defaults', {})).structuredContent as {
+        defaults: Record<string, unknown>;
+      };
+      expect(defaults.defaults).toMatchObject({
+        roleFamilies: ['backend', 'other'],
+        employmentTypes: ['gig'],
+        seniorities: null,
+      });
+
+      for (const [name, args] of [
+        ['upsert_target', { name: 'facts target', criteria: { roleFamilies: ['cooking'] } }],
+        ['upsert_target', { name: 'facts target', criteria: { seniorities: ['unknown'] } }],
+        ['update_global_defaults', { criteria: { employmentTypes: ['gig', 'gig'] } }],
+      ] as const) {
+        const outcome = await call(name, args).catch((err: unknown) => err);
+        const failed = outcome instanceof Error || (outcome as { isError?: boolean }).isError;
+        expect(failed).toBe(true);
+      }
+      const again = (await call('list_targets', {})).structuredContent as { targets: TargetOut[] };
+      expect(again.targets.find((t) => t.name === 'facts target')?.criteria).toMatchObject({
+        roleFamilies: ['ai_ml'],
+      });
+    });
+
     it('refuses values the zero rules forbid with a tool error', async () => {
       for (const [name, args] of [
-        ['upsert_target', { name: 'bad', criteria: { prerankTopN: 0 } }],
+        ['upsert_target', { name: 'bad', criteria: { radiusKm: -1 } }],
         ['update_global_defaults', { criteria: { alertThreshold: 101 } }],
         ['upsert_target', { name: ' ' }],
       ] as const) {
@@ -718,9 +775,13 @@ describe('MCP endpoint over real HTTP', () => {
         (
           (await call('list_jobs', { targetId })).structuredContent as { jobs: { id: string }[] }
         ).jobs.map((j) => j.id);
-      const made = (await call('upsert_target', { name: 'after applying' })).structuredContent as {
-        target: TargetOut;
-      };
+      // Its own employment types: an earlier test leaves the Global default at gig only.
+      const made = (
+        await call('upsert_target', {
+          name: 'after applying',
+          criteria: { employmentTypes: ['full_time'] },
+        })
+      ).structuredContent as { target: TargetOut };
       const before = await ids(made.target.id);
       const applied = before[0] ?? '';
       expect(applied).not.toBe('');
@@ -734,7 +795,7 @@ describe('MCP endpoint over real HTTP', () => {
       const made = (
         await call('upsert_target', {
           name: 'drop check',
-          criteria: { keywords: ['zzzunmatched'] },
+          criteria: { roleFamilies: ['security'], employmentTypes: ['full_time'] },
         })
       ).structuredContent as { target: TargetOut };
       const targetId = made.target.id;
@@ -744,8 +805,9 @@ describe('MCP endpoint over real HTTP', () => {
       expect(page.nextCursor).not.toBeNull();
       const all = (await call('list_jobs', { targetId, dropped: true, limit: 200 }))
         .structuredContent as { jobs: { id: string; drop: DropOut }[] };
-      const missed = all.jobs.find((j) => j.drop.reason === 'no_keyword_match');
-      expect(missed?.drop).toEqual({ reason: 'no_keyword_match', detail: null });
+      const role = { primaryFamily: 'backend', secondaryFamilies: [] };
+      const missed = all.jobs.find((j) => j.drop.reason === 'role_family');
+      expect(missed?.drop).toEqual({ reason: 'role_family', detail: role });
       const jobId = missed?.id ?? '';
       const got = (await call('get_job', { jobId })).structuredContent as {
         job: { drops: (DropOut & { targetId: string; targetName: string; evaluatedAt: string })[] };
@@ -753,8 +815,8 @@ describe('MCP endpoint over real HTTP', () => {
       expect(got.job.drops).toContainEqual({
         targetId,
         targetName: 'drop check',
-        reason: 'no_keyword_match',
-        detail: null,
+        reason: 'role_family',
+        detail: role,
         evaluatedAt: expect.any(String) as string,
       });
       expect((await call('list_jobs', { dropped: true })).isError).toBe(true);
@@ -799,7 +861,7 @@ describe('MCP endpoint over real HTTP', () => {
 
     it("list_jobs by Target returns only that Target's candidates, rematched at once on upsert", async () => {
       const made = (
-        await call('upsert_target', { name: 'empty', criteria: { keywords: ['zzzunmatched'] } })
+        await call('upsert_target', { name: 'empty', criteria: { roleFamilies: ['robotics'] } })
       ).structuredContent as { target: TargetOut };
       const out = (await call('list_jobs', { targetId: made.target.id })).structuredContent as {
         jobs: unknown[];

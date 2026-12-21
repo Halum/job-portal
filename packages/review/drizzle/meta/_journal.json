@@ -8,6 +8,13 @@
       "when": 1795543531117,
       "tag": "0000_green_jocasta",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797806698257,
+      "tag": "0001_clear_pending_fit_rejections",
+      "breakpoints": true
     }
   ]
 }

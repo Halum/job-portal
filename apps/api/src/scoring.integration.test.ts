@@ -10,7 +10,7 @@ import { createWatchlist } from '@job-portal/boards';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import { createDiscovery } from '@job-portal/discovery';
 import { createMatching } from '@job-portal/matching';
-import { assessmentFor } from '@job-portal/matching/testing';
+import { factsFor } from '@job-portal/matching/testing';
 import { createDocuments } from '@job-portal/documents';
 import { allMigrations } from '@job-portal/migrations';
 import { createPipeline } from '@job-portal/pipeline';
@@ -21,7 +21,7 @@ import { createApiServer } from './server';
 
 const TOKEN = 'placeholder-token-for-tests';
 
-// Fit scores through MCP: the AI runner is faked, everything else is real.
+// Fit scores through MCP: the AI runner (Job facts) is faked, everything else is real.
 describe('fit scores over MCP', () => {
   let container: StartedPostgreSqlContainer;
   let handle: DbHandle;
@@ -29,16 +29,28 @@ describe('fit scores over MCP', () => {
   let url: URL;
   let userId: string;
   let fail = false;
-  /** Text that makes the fake runner score a posting high. */
+  /** Text that makes the fake runner answer facts that score high (85) rather than low (58). */
   let strong = 'Strong';
+  /** Facts for a posting: a Beta posting is security work, any other backend work. */
+  const factsOf = (prompt: string) => {
+    const family = prompt.includes('Beta') ? 'security' : 'backend';
+    const notes = { reasons: ['fits'], redFlags: ['far'], inGermany: 'unknown' as const };
+    return prompt.includes(strong)
+      ? factsFor({ primaryFamily: family, ...notes })
+      : factsFor({
+          primaryFamily: 'other',
+          secondaryFamilies: [family],
+          seniority: 'unknown',
+          ...notes,
+        });
+  };
   const runner: AiRunner = {
     name: 'openrouter',
     model: 'vendor/model',
     complete: (prompt) => {
       if (fail) return Promise.reject(new AiError('rate_limit', 'slow down'));
-      const score = prompt.includes(strong) ? 85 : 40;
       return Promise.resolve({
-        text: JSON.stringify(assessmentFor(score, { reasons: ['fits'], redFlags: ['far'] })),
+        text: JSON.stringify(factsOf(prompt)),
         model: 'vendor/model',
         inputTokens: 100,
         outputTokens: 20,
@@ -63,7 +75,7 @@ describe('fit scores over MCP', () => {
       loadJobs: (u, ids) => discovery.listMatchable(u, ids),
       ai: createAi(aiLog, runner),
     });
-    const pipeline = createPipeline(handle.db, discovery, { matching, scoring: matching });
+    const pipeline = createPipeline(handle.db, discovery, { matching, jobFacts: matching });
     server = createApiServer({
       documents: createDocuments(handle.db),
       review: createReview(handle.db),
@@ -82,7 +94,7 @@ describe('fit scores over MCP', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     url = new URL(`http://127.0.0.1:${String((server.address() as AddressInfo).port)}/mcp`);
-    // The pipeline needs a source to run; scoring is driven through a Run with no sources polled.
+    // The pipeline needs a source to run; classification is driven through a Run with no sources polled.
     pipelineRef = pipeline;
   });
   let pipelineRef: ReturnType<typeof createPipeline>;
@@ -116,7 +128,7 @@ describe('fit scores over MCP', () => {
   let weakId = '';
   let targetId = '';
 
-  it('scores candidates in a run and shows scores, tags and the unknown-location flag in get_job', async () => {
+  it('classifies Jobs in a run, scores them in code and shows facts, scores, tags and the unknown-location flag in get_job', async () => {
     strongId = (
       (
         await call('add_job', {
@@ -133,17 +145,34 @@ describe('fit scores over MCP', () => {
     const target = (
       await call('upsert_target', {
         name: 'alpha',
-        criteria: { keywords: ['alpha'], locations: ['Köln'], radiusKm: 10, alertThreshold: 60 },
+        criteria: {
+          keywords: ['alpha'],
+          roleFamilies: ['backend'],
+          locations: ['Köln'],
+          radiusKm: 10,
+          alertThreshold: 60,
+        },
       })
     ).out as { target: { id: string } };
     targetId = target.target.id;
-    // A run with nothing new to poll still scores the candidates: any run retries unscored pairs.
+    // A run with nothing new to poll still classifies every Job that waits for its Job facts.
     const run = await pipelineRef.execute(userId, 'idle');
-    expect(run).toMatchObject({ status: 'completed', scored: 2, tagged: 1, aiCalls: 2 });
+    expect(run).toMatchObject({
+      status: 'completed',
+      classified: 2,
+      prerankPassed: 2,
+      scored: 2,
+      tagged: 1,
+      aiCalls: 2,
+    });
 
     const strong = (await call('get_job', { jobId: strongId })).out as {
-      job: { scores: Record<string, unknown>[] };
+      job: { scores: Record<string, unknown>[]; facts: { facts: Record<string, unknown> } };
     };
+    expect(strong.job.facts.facts).toMatchObject({
+      primaryFamily: 'backend',
+      inGermany: 'unknown',
+    });
     expect(strong.job.scores).toEqual([
       expect.objectContaining({
         targetId,
@@ -158,7 +187,8 @@ describe('fit scores over MCP', () => {
     const weak = (await call('get_job', { jobId: weakId })).out as {
       job: { scores: { score: number; tagged: boolean }[] };
     };
-    expect(weak.job.scores[0]).toMatchObject({ score: 40, tagged: false });
+    // Only a secondary family (30), Germany unknown (10), any work mode (10), seniority unknown (8).
+    expect(weak.job.scores[0]).toMatchObject({ score: 58, tagged: false });
   });
 
   it('list_jobs filters by minimum score per Target before paging', async () => {
@@ -169,7 +199,7 @@ describe('fit scores over MCP', () => {
     expect(await ids({ targetId, minScore: 90 })).toEqual([]);
     // Filters apply before the page: a page of one still holds the one Job that passes.
     expect(await ids({ targetId, minScore: 80, limit: 1 })).toEqual([strongId]);
-    // The tag follows the threshold now (60 for this Target): 85 is tagged, 40 is not.
+    // The tag follows the threshold now (60 for this Target): 85 is tagged, 58 is not.
     expect(await ids({ targetId, tagged: true })).toEqual([strongId]);
     expect(await ids({ targetId, tagged: false })).toEqual([weakId]);
     const lowered = await call('upsert_target', {
@@ -201,20 +231,21 @@ describe('fit scores over MCP', () => {
     expect(aiTotals.costUsd).toBeCloseTo(0.004);
   });
 
-  it('a failed call leaves the Job unscored in get_job, ends the run with errors, and the next run retries it', async () => {
+  it('a failed call leaves the Job awaiting its facts in get_job, ends the run with errors, and the next run retries it', async () => {
     const third = (
       (await call('add_job', { title: 'Strong alpha again', url: 'https://example.invalid/3' }))
         .out as { jobId: string }
     ).jobId;
-    await call('upsert_target', { name: 'alpha', criteria: { radiusKm: 11 } }); // rematch picks up the new Job
+    await call('upsert_target', { name: 'alpha', criteria: { radiusKm: 11 } }); // rematch sees the new Job
     fail = true;
     const run = await pipelineRef.execute(userId, 'idle');
-    expect(run).toMatchObject({ status: 'completed_with_errors', scored: 0, aiCalls: 1 });
+    expect(run).toMatchObject({ status: 'completed_with_errors', classified: 0, aiCalls: 1 });
     expect(run?.errors[0]).toContain('rate_limit');
-    const unscored = (await call('get_job', { jobId: third })).out as {
-      job: { scores: { score: number | null; tagged: boolean }[] };
+    const waiting = (await call('get_job', { jobId: third })).out as {
+      job: { scores: unknown[]; facts: unknown; drops: { reason: string }[] };
     };
-    expect(unscored.job.scores[0]).toMatchObject({ score: null, tagged: false });
+    expect(waiting.job).toMatchObject({ scores: [], facts: null });
+    expect(waiting.job.drops.map((d) => d.reason)).toEqual(['awaiting_facts']);
     const { aiTotals } = (await call('get_run_history')).out as {
       aiTotals: { failures: number; calls: number };
     };
@@ -222,11 +253,12 @@ describe('fit scores over MCP', () => {
 
     fail = false;
     const retry = await pipelineRef.execute(userId, 'idle');
-    expect(retry).toMatchObject({ status: 'completed', scored: 1, tagged: 1 });
+    expect(retry).toMatchObject({ status: 'completed', classified: 1, scored: 1, tagged: 1 });
     const scored = (await call('get_job', { jobId: third })).out as {
-      job: { scores: { score: number | null }[] };
+      job: { scores: { score: number | null }[]; drops: unknown[] };
     };
     expect(scored.job.scores[0]?.score).toBe(85);
+    expect(scored.job.drops).toEqual([]);
   });
 
   it('list_jobs applies the score filter before the page: a page of one holds the Job that passes even when it sorts last', async () => {
@@ -245,8 +277,9 @@ describe('fit scores over MCP', () => {
     );
     const last = [...made].sort((a, b) => a.id.localeCompare(b.id)).at(-1);
     strong = last?.title ?? '';
-    const beta = (await call('upsert_target', { name: 'beta', criteria: { keywords: ['beta'] } }))
-      .out as {
+    const beta = (
+      await call('upsert_target', { name: 'beta', criteria: { roleFamilies: ['security'] } })
+    ).out as {
       target: { id: string };
     };
     await pipelineRef.execute(userId, 'idle');
