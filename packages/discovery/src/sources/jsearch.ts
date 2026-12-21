@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { Logger } from '@job-portal/shared';
-import type { FetchResult, NormalizedPosting, Source } from '../source';
+import type { FetchResult, NormalizedPosting, SearchWindow, Source } from '../source';
 
 export const JSEARCH = 'jsearch';
 
@@ -206,6 +206,8 @@ interface Search {
   location?: string;
   radiusKm?: number;
   publisher: string | null;
+  /** How far back the search asks (date_posted). */
+  window: SearchWindow;
   /** The JSearch query text. */
   text: string;
 }
@@ -238,7 +240,7 @@ export function createJsearchSource({
     if (api === 'jsearch') {
       p.set('query', s.text);
       p.set('country', country);
-      p.set('date_posted', 'week');
+      p.set('date_posted', s.window);
       if (language !== null) p.set('language', language);
       if (s.location !== undefined && s.radiusKm !== undefined) p.set('radius', String(s.radiusKm));
       return p;
@@ -253,7 +255,7 @@ export function createJsearchSource({
       if (language !== null) p.set('language', language);
       if (s.location !== undefined && s.radiusKm !== undefined) p.set('radius', String(s.radiusKm));
     }
-    p.set('date_posted', 'week');
+    p.set('date_posted', s.window);
     return p;
   };
 
@@ -357,7 +359,7 @@ export function createJsearchSource({
         slotsOf(api).map((s) => ({ ...s, requests: counts.get(slotName(s)) ?? 0 })),
       ),
     }),
-    async fetch(): Promise<FetchResult> {
+    async fetch({ window = 'week' } = {}): Promise<FetchResult> {
       unusable = new Set();
       const postings = new Map<string, NormalizedPosting>();
       const errors: string[] = [];
@@ -367,6 +369,7 @@ export function createJsearchSource({
         (publishers.length > 0 ? publishers : [null]).map((publisher) => ({
           ...q,
           publisher,
+          window,
           text: `${queryText(q)}${publisher === null ? '' : ` via ${publisher}`}`,
         })),
       );
