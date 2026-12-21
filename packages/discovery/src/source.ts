@@ -19,9 +19,21 @@ export interface FetchResult {
   errors: string[];
 }
 
+/**
+ * How far back a Source asks for postings, shortest first: the date_posted values of the JSearch, LinkedIn and
+ * Indeed APIs (today is the last 24 hours). Sources without a date filter ignore it.
+ */
+export const SEARCH_WINDOWS = ['today', '3days', 'week', 'month'] as const;
+export type SearchWindow = (typeof SEARCH_WINDOWS)[number];
+
+export interface FetchOptions {
+  /** Only postings this recent; unset means the Source's own default. */
+  window?: SearchWindow;
+}
+
 /** A place postings come from. Adding a Source is adding one module that implements this. */
 export interface Source {
   id: string;
-  fetch: () => Promise<FetchResult>;
+  fetch: (options?: FetchOptions) => Promise<FetchResult>;
   fetchDescription?: (posting: { sourcePostingId: string }) => Promise<string>;
 }

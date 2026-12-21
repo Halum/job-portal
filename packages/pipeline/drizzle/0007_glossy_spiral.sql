@@ -1,0 +1,3 @@
+ALTER TABLE "pipeline"."schedule" DROP CONSTRAINT "schedule_run_times";--> statement-breakpoint
+ALTER TABLE "pipeline"."schedule" ADD CONSTRAINT "schedule_sources" CHECK (array_position("pipeline"."schedule"."sources", NULL) is null);--> statement-breakpoint
+ALTER TABLE "pipeline"."schedule" ADD CONSTRAINT "schedule_run_times" CHECK (array_position("pipeline"."schedule"."run_times", NULL) is null and array_to_string("pipeline"."schedule"."run_times", ',') ~ '^(([01][0-9]|2[0-3]):[0-5][0-9](,([01][0-9]|2[0-3]):[0-5][0-9])*)?$');

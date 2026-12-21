@@ -2,24 +2,21 @@ import type { Watchlist } from '@job-portal/boards';
 import type { Config } from '@job-portal/config';
 import {
   ATS_IDS,
-  BAMBASE,
-  BUNDESAGENTUR,
   bundesagenturQuery,
   createAtsSource,
   createBambaseSource,
   createBundesagenturSource,
   createJsearchSource,
-  JSEARCH,
   type RequestLog,
   type JsearchStats,
   type Source,
 } from '@job-portal/discovery';
 import type { Matching } from '@job-portal/matching';
 import type { Logger } from '@job-portal/shared';
-import type { ScheduledSource } from './worker';
 
 /**
- * Every configured Source and its schedule. Discovery snapshots the list it is given, so it must be
+ * Every Source this worker can run: Bundesagentur, bambase and the ATS boards always, JSearch when it has a key.
+ * Which of them run, and when, is the Run schedule row. Discovery snapshots the list it is given, so it must be
  * created from the result of this one call, after all Sources are in it.
  */
 export function buildSources(
@@ -38,24 +35,14 @@ export function buildSources(
     /** Gets the JSearch source.request lines. */
     logger?: Logger;
   },
-): { sources: Source[]; scheduled: ScheduledSource[]; jsearchStats: (() => JsearchStats) | null } {
-  const sources: Source[] = [];
-  const scheduled: ScheduledSource[] = [];
-  const { bundesagentur, bambase } = config.sources;
-  if (bundesagentur) {
-    sources.push(
-      createBundesagenturSource({
-        queries: async () =>
-          (await deps.matching.searchQueries(deps.userId)).map(bundesagenturQuery),
-        ...(deps.directFetch ? { fetch: deps.directFetch } : {}),
-      }),
-    );
-    scheduled.push({ sourceId: BUNDESAGENTUR, intervalMinutes: bundesagentur.intervalMinutes });
-  }
-  if (bambase) {
-    sources.push(createBambaseSource(deps.directFetch ? { fetch: deps.directFetch } : {}));
-    scheduled.push({ sourceId: BAMBASE, intervalMinutes: bambase.intervalMinutes });
-  }
+): { sources: Source[]; jsearchStats: (() => JsearchStats) | null } {
+  const sources: Source[] = [
+    createBundesagenturSource({
+      queries: async () => (await deps.matching.searchQueries(deps.userId)).map(bundesagenturQuery),
+      ...(deps.directFetch ? { fetch: deps.directFetch } : {}),
+    }),
+    createBambaseSource(deps.directFetch ? { fetch: deps.directFetch } : {}),
+  ];
   let jsearchStats: (() => JsearchStats) | null = null;
   const { jsearch } = config.sources;
   if (jsearch) {
@@ -71,19 +58,15 @@ export function buildSources(
     });
     sources.push(source);
     jsearchStats = source.stats;
-    scheduled.push({ sourceId: JSEARCH, intervalMinutes: jsearch.intervalMinutes });
   }
   // Company boards: only marked boards of the Board directory (narrowed by the Watchlist) are fetched.
   for (const ats of ATS_IDS) {
-    const source = config.sources[ats];
-    if (!source) continue;
     sources.push(
       createAtsSource(ats, {
         listBoards: () => deps.watchlist.listBoards(deps.userId, ats),
         fetch: deps.fetch,
       }),
     );
-    scheduled.push({ sourceId: ats, intervalMinutes: source.intervalMinutes });
   }
-  return { sources, scheduled, jsearchStats };
+  return { sources, jsearchStats };
 }

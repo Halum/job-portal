@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
+import { sql } from 'drizzle-orm';
 import { createDb, runMigrationsWithLock, type DbHandle } from '@job-portal/db';
 import {
   createDiscovery,
@@ -590,6 +591,88 @@ describe('pipeline against real Postgres', () => {
     it('without Notifications nothing changes', async () => {
       poll = () => Promise.resolve({ fetched: 1, newPostings: 0, jobIds: [], errors: [] });
       expect((await pipeline().execute(USER, 'src-n5'))?.status).toBe('completed');
+    });
+  });
+
+  describe('run schedule and search window', () => {
+    it('reads the seeded run schedule', async () => {
+      expect(await pipeline().getSchedule()).toEqual({
+        runTimes: ['10:00', '18:00'],
+        longestWindow: 'month',
+        sources: ['jsearch'],
+      });
+    });
+
+    it('searches the longest window until a run completes, then since the last completed run, and records it', async () => {
+      const windows: (string | undefined)[] = [];
+      let fail = true;
+      const p = createPipeline(handle.db, {
+        poll: (_u, _s, options) => {
+          windows.push(options?.window);
+          if (fail) return Promise.reject(new Error('source down'));
+          return Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+        },
+      });
+      const failed = await p.execute(USER, 'src-w');
+      fail = false;
+      const first = await p.execute(USER, 'src-w');
+      const second = await p.execute(USER, 'src-w');
+      // A completed run of another source says nothing about this one.
+      const other = await p.execute(USER, 'src-w-other');
+      expect(windows).toEqual(['month', 'month', 'today', 'month']);
+      expect([failed, first, second, other].map((r) => [r?.status, r?.searchWindow])).toEqual([
+        ['failed', 'month'],
+        ['completed', 'month'],
+        ['completed', 'today'],
+        ['completed', 'month'],
+      ]);
+      expect((await p.listRuns(USER, 50)).find((r) => r.id === second?.id)?.searchWindow).toBe(
+        'today',
+      );
+    });
+
+    it('counts only completed runs: one with errors leaves the window open', async () => {
+      const windows: (string | undefined)[] = [];
+      const p = createPipeline(handle.db, {
+        poll: (_u, _s, options) => {
+          windows.push(options?.window);
+          return Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: ['bad item'] });
+        },
+      });
+      await p.execute(USER, 'src-x');
+      await p.execute(USER, 'src-x');
+      expect(windows).toEqual(['month', 'month']);
+    });
+
+    it('caps the window at the longest catch-up window of the row', async () => {
+      await handle.db.execute(sql`update pipeline.schedule set longest_window = '3days'`);
+      const windows: (string | undefined)[] = [];
+      const p = createPipeline(handle.db, {
+        poll: (_u, _s, options) => {
+          windows.push(options?.window);
+          return Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+        },
+      });
+      await p.execute(USER, 'src-y');
+      expect(windows).toEqual(['3days']);
+      expect((await p.getSchedule()).longestWindow).toBe('3days');
+      await handle.db.execute(sql`update pipeline.schedule set longest_window = 'month'`);
+    });
+
+    it('refuses a run time that is not a time of day and a window outside the list', async () => {
+      await expect(
+        handle.db.execute(sql`update pipeline.schedule set run_times = '{25:00}'`),
+      ).rejects.toThrow();
+      await expect(
+        handle.db.execute(sql`update pipeline.schedule set longest_window = 'year'`),
+      ).rejects.toThrow();
+      // array_to_string skips NULL elements, so the pattern alone would let them through.
+      await expect(
+        handle.db.execute(sql`update pipeline.schedule set run_times = '{10:00,NULL}'`),
+      ).rejects.toThrow();
+      await expect(
+        handle.db.execute(sql`update pipeline.schedule set sources = '{jsearch,NULL}'`),
+      ).rejects.toThrow();
     });
   });
 });

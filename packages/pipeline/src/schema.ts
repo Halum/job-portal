@@ -1,10 +1,12 @@
 import { sql } from 'drizzle-orm';
+import { SEARCH_WINDOWS, type SearchWindow } from '@job-portal/discovery';
 import {
   check,
   doublePrecision,
   integer,
   jsonb,
   pgSchema,
+  smallint,
   text,
   timestamp,
   uniqueIndex,
@@ -42,6 +44,8 @@ export const runs = pipelineSchema.table(
     aiCalls: integer('ai_calls').notNull().default(0),
     /** US dollars the runner reported for this run's AI calls; null when it reported none (unknown, not 0). */
     aiCostUsd: doublePrecision('ai_cost_usd'),
+    /** The Search window this run asked the Source for; null on runs from before it existed. */
+    searchWindow: text('search_window').$type<SearchWindow>(),
     errors: jsonb('errors').$type<string[]>().notNull().default([]),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
@@ -55,5 +59,43 @@ export const runs = pipelineSchema.table(
     uniqueIndex('runs_one_running')
       .on(t.userId, t.sourceId)
       .where(sql`${t.status} = 'running'`),
+  ],
+);
+
+const TIME_OF_DAY = '([01][0-9]|2[0-3]):[0-5][0-9]';
+
+/**
+ * The Run schedule: one row, seeded by the migration and edited directly in the database (no tool yet). The worker
+ * rereads it every few minutes, so a change needs no redeploy.
+ */
+export const schedule = pipelineSchema.table(
+  'schedule',
+  {
+    id: smallint('id').primaryKey().default(1),
+    /** Run times as HH:MM in Europe/Berlin; every listed Source runs at each. */
+    runTimes: text('run_times')
+      .array()
+      .notNull()
+      .default(sql`'{10:00,18:00}'`),
+    /** The longest catch-up window: the Search window of a run never goes past it. */
+    longestWindow: text('longest_window').$type<SearchWindow>().notNull().default('month'),
+    /** The Source ids that run; a Source the worker has not configured is skipped with a warning. */
+    sources: text('sources')
+      .array()
+      .notNull()
+      .default(sql`'{jsearch}'`),
+  },
+  (t) => [
+    check('schedule_one_row', sql`${t.id} = 1`),
+    check(
+      'schedule_longest_window',
+      sql`${t.longestWindow} in (${sql.raw(SEARCH_WINDOWS.map((w) => `'${w}'`).join(', '))})`,
+    ),
+    check(
+      'schedule_run_times',
+      // array_to_string skips NULL elements, so they are refused on their own.
+      sql`array_position(${t.runTimes}, NULL) is null and array_to_string(${t.runTimes}, ',') ~ ${sql.raw(`'^(${TIME_OF_DAY}(,${TIME_OF_DAY})*)?$'`)}`,
+    ),
+    check('schedule_sources', sql`array_position(${t.sources}, NULL) is null`),
   ],
 );

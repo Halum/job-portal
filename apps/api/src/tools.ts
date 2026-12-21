@@ -6,6 +6,7 @@ import {
   ADD_JOB_SOURCES,
   DISCOVERY_STATES,
   DiscoveryError,
+  SEARCH_WINDOWS,
   type AiMerge,
   type Discovery,
 } from '@job-portal/discovery';
@@ -204,6 +205,12 @@ const runSchema = z.object({
     .number()
     .nullable()
     .describe('US dollars the runner reported for this run; null when it reported none'),
+  searchWindow: z
+    .enum(SEARCH_WINDOWS)
+    .nullable()
+    .describe(
+      'How far back the run asked its Source for postings (date_posted); null on runs from before it was recorded',
+    ),
   errors: z.array(z.string()),
   errorCount: z.number().describe('Length of errors'),
   startedAt: isoDate,
