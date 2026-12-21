@@ -5,10 +5,13 @@ import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
+import { Queue } from 'bullmq';
+import { Redis } from 'ioredis';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createApiServer } from '@job-portal/api';
 import { loadConfig } from '@job-portal/config';
+import { createDb } from '@job-portal/db';
 import { createLogger } from '@job-portal/shared';
 import { createFakeGmail, type FakeGmail } from '@job-portal/mail/testing';
 import { factsFor } from '@job-portal/matching/testing';
@@ -61,6 +64,7 @@ interface RunOut {
   prerankPassed: number;
   scored: number;
   aiRejections: number;
+  searchWindow: string | null;
 }
 const bambase = fixture('bambase-jobs.html');
 
@@ -114,8 +118,8 @@ describe('worker cycle through the real MCP endpoint', () => {
   let gmail: FakeGmail;
   const webhook: { topicId: string; kind: string; text: string }[] = [];
   const aiPrompts: string[] = [];
-  /** The API and key of every OpenWeb Ninja request. */
-  const apiRequests: { api: string; key: string }[] = [];
+  /** The API, key and date_posted of every OpenWeb Ninja request. */
+  const apiRequests: { api: string; key: string; datePosted: string | null }[] = [];
   /** The Job the scripted mail classifier names; set before the worker starts. */
   let appliedJobId = '';
 
@@ -151,7 +155,11 @@ describe('worker cycle through the real MCP endpoint', () => {
     if (url.hostname.endsWith('bambase.de')) return Promise.resolve(new Response(bambase));
     if (url.hostname === 'api.openwebninja.com') {
       const api = url.pathname.split('/')[1] ?? '';
-      apiRequests.push({ api, key: new Headers(init?.headers).get('x-api-key') ?? '' });
+      apiRequests.push({
+        api,
+        key: new Headers(init?.headers).get('x-api-key') ?? '',
+        datePosted: url.searchParams.get('date_posted'),
+      });
       return Promise.resolve(
         new Response(api === 'realtime-linkedin-data' ? linkedinApi : jsearch),
       );
@@ -193,9 +201,8 @@ describe('worker cycle through the real MCP endpoint', () => {
       REDIS_URL: redis.getConnectionUrl(),
       MCP_BEARER_TOKEN: TOKEN,
       LOG_LEVEL: 'error',
-      BUNDESAGENTUR_INTERVAL_MINUTES: '1',
-      BAMBASE_INTERVAL_MINUTES: '1',
-      JSEARCH_INTERVAL_MINUTES: '1',
+      // A leftover of the interval settings in a deployed .env: ignored, it must not break boot.
+      JSEARCH_INTERVAL_MINUTES: '720',
       OPENWEBNINJA_API_KEYS: 'test-key-1',
       JSEARCH_PUBLISHERS: 'linkedin',
       AI_RUNNER: 'openrouter',
@@ -266,15 +273,37 @@ describe('worker cycle through the real MCP endpoint', () => {
       receivedAt: new Date(),
     });
 
+    // The owner edits the Run schedule row directly in the database.
+    const owner = createDb(config.databaseUrl);
+    await owner.db.execute(
+      `update pipeline.schedule set sources = '{bundesagentur,bambase,jsearch}'`,
+    );
+    await owner.close();
+
     worker = await startWorker({
       redisUrl: config.redisUrl,
       pipeline: app.pipeline,
       userId: app.user.id,
-      sources: app.scheduled,
+      sources: app.sourceIds,
       mail: app.mailSchedule,
       goneCold: { intervalMinutes: config.goneColdIntervalMinutes, run: app.goneCold.run },
       logger,
     });
+    // A run time arrives: each Source's cron scheduler adds its job.
+    const tickConnection = new Redis(config.redisUrl);
+    const tick = new Queue('pipeline', { connection: tickConnection });
+    const schedulers = (await tick.getJobSchedulers()).map((s) => s.key).sort();
+    expect(schedulers.filter((k) => k.includes('@'))).toEqual([
+      'bambase@10:00',
+      'bambase@18:00',
+      'bundesagentur@10:00',
+      'bundesagentur@18:00',
+      'jsearch@10:00',
+      'jsearch@18:00',
+    ]);
+    for (const sourceId of ['bundesagentur', 'bambase', 'jsearch']) await tick.add(sourceId, {});
+    await tick.close();
+    tickConnection.disconnect();
   });
 
   afterAll(async () => {
@@ -310,6 +339,8 @@ describe('worker cycle through the real MCP endpoint', () => {
     const history = await call<{ runs: RunOut[]; aiTotals: object }>('get_run_history');
     // The JSearch run fetched two postings: one from JSearch and one from the LinkedIn API, merged into one Job.
     expect(history.runs.map((r) => r.fetched).sort((x, y) => x - y)).toEqual([2, 6, 12]);
+    // No run had completed before: each asked for the longest catch-up window.
+    expect(history.runs.map((r) => r.searchWindow)).toEqual(['month', 'month', 'month']);
     expect(history.runs.reduce((n, r) => n + r.scored, 0)).toBe(2);
     expect(history.runs.reduce((n, r) => n + r.aiRejections, 0)).toBe(1);
     // Job facts: every Job but the one with an application status is classified once.
@@ -393,8 +424,8 @@ describe('worker cycle through the real MCP endpoint', () => {
   it('a JSearch posting is one Job with the LinkedIn job added by hand: created false, seenBefore names jsearch with its publisher', async () => {
     // The Target has two keywords: the scheduled run searched JSearch key 1, then the LinkedIn API key 1.
     expect(apiRequests).toEqual([
-      { api: 'jsearch', key: 'test-key-1' },
-      { api: 'realtime-linkedin-data', key: 'test-key-1' },
+      { api: 'jsearch', key: 'test-key-1', datePosted: 'month' },
+      { api: 'realtime-linkedin-data', key: 'test-key-1', datePosted: 'month' },
     ]);
 
     const added = await call<{

@@ -833,3 +833,21 @@ describe('rotation of both pools across two fetches', () => {
     ]);
   });
 });
+
+describe('search window', () => {
+  it.each(['today', '3days', 'month'] as const)(
+    'sends date_posted %s on every JSearch, LinkedIn and Indeed request',
+    async (window) => {
+      const { fetch, calls } = fakeFetch(ok);
+      await build({
+        fetch,
+        publishers: ['linkedin', 'indeed'],
+        queries: () => Promise.resolve(letters(3)),
+      }).fetch({ window });
+      expect(new Set(calls.map((c) => c.api))).toEqual(new Set(['jsearch', 'linkedin', 'indeed']));
+      expect(calls.map((c) => c.url.searchParams.get('date_posted'))).toEqual(
+        calls.map(() => window),
+      );
+    },
+  );
+});

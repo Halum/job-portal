@@ -17,14 +17,7 @@ describe('loadConfig', () => {
       host: '127.0.0.1',
       port: 3000,
       logLevel: 'info',
-      sources: {
-        bundesagentur: null,
-        bambase: null,
-        greenhouse: null,
-        lever: null,
-        ashby: null,
-        jsearch: null,
-      },
+      sources: { jsearch: null },
       boardRequestsPerSecond: 2,
       ai: null,
       aiBackup: null,
@@ -84,48 +77,31 @@ describe('loadConfig', () => {
     expect(() => loadConfig({ ...valid, PORT: '0' })).toThrow(ConfigError);
   });
 
-  describe('bundesagentur source', () => {
-    it('is not scheduled until its interval is set, and an empty value counts as unset', () => {
-      expect(loadConfig(valid).sources.bundesagentur).toBeNull();
-      expect(
-        loadConfig({ ...valid, BUNDESAGENTUR_INTERVAL_MINUTES: '' }).sources.bundesagentur,
-      ).toBeNull();
-    });
-
-    it('reads the interval in minutes and no longer reads a query from the environment', () => {
-      const env = { ...valid, BUNDESAGENTUR_INTERVAL_MINUTES: '15', BUNDESAGENTUR_QUERY: 'wo=x' };
-      expect(loadConfig(env).sources.bundesagentur).toEqual({ intervalMinutes: 15 });
-    });
-
-    it.each(['0', '-5', '1.5', 'abc'])('rejects the interval %j', (value) => {
-      const env = { ...valid, BUNDESAGENTUR_INTERVAL_MINUTES: value };
-      expect(() => loadConfig(env)).toThrow(ConfigError);
-      expect(() => loadConfig(env)).toThrow('BUNDESAGENTUR_INTERVAL_MINUTES');
+  describe('source intervals', () => {
+    it.each([
+      'BUNDESAGENTUR_INTERVAL_MINUTES',
+      'BAMBASE_INTERVAL_MINUTES',
+      'JSEARCH_INTERVAL_MINUTES',
+      'GREENHOUSE_INTERVAL_MINUTES',
+      'LEVER_INTERVAL_MINUTES',
+      'ASHBY_INTERVAL_MINUTES',
+    ])('ignores a leftover %s, even an invalid one: the Run schedule row decides', (name) => {
+      for (const value of ['60', '0', 'abc'])
+        expect(loadConfig({ ...valid, [name]: value })).toEqual(loadConfig(valid));
     });
   });
 
   describe('jsearch source', () => {
-    const on = { OPENWEBNINJA_API_KEYS: 'test-key-1', JSEARCH_INTERVAL_MINUTES: '720' };
+    const on = { OPENWEBNINJA_API_KEYS: 'test-key-1' };
 
-    it('is off without an interval or without a key, and empty values count as unset', () => {
+    it('is off without a key, and an empty key list counts as unset', () => {
       expect(loadConfig(valid).sources.jsearch).toBeNull();
-      expect(
-        loadConfig({ ...valid, OPENWEBNINJA_API_KEYS: 'test-key-1' }).sources.jsearch,
-      ).toBeNull();
-      expect(loadConfig({ ...valid, JSEARCH_INTERVAL_MINUTES: '720' }).sources.jsearch).toBeNull();
-      expect(
-        loadConfig({ ...valid, OPENWEBNINJA_API_KEYS: ' , ', JSEARCH_INTERVAL_MINUTES: '720' })
-          .sources.jsearch,
-      ).toBeNull();
-      expect(
-        loadConfig({ ...valid, OPENWEBNINJA_API_KEYS: 'test-key-1', JSEARCH_INTERVAL_MINUTES: '' })
-          .sources.jsearch,
-      ).toBeNull();
+      expect(loadConfig({ ...valid, OPENWEBNINJA_API_KEYS: '' }).sources.jsearch).toBeNull();
+      expect(loadConfig({ ...valid, OPENWEBNINJA_API_KEYS: ' , ' }).sources.jsearch).toBeNull();
     });
 
     it('defaults to linkedin and indeed, country de and no language', () => {
       expect(loadConfig({ ...valid, ...on }).sources.jsearch).toEqual({
-        intervalMinutes: 720,
         apiKeys: ['test-key-1'],
         publishers: ['linkedin', 'indeed'],
         country: 'de',
@@ -137,14 +113,12 @@ describe('loadConfig', () => {
       expect(
         loadConfig({
           ...valid,
-          JSEARCH_INTERVAL_MINUTES: '60',
           OPENWEBNINJA_API_KEYS: ' test-key-1, ,test-key-2 ,',
           JSEARCH_PUBLISHERS: 'LinkedIn, glassdoor',
           JSEARCH_COUNTRY: 'AT',
           JSEARCH_LANGUAGE: 'de',
         }).sources.jsearch,
       ).toEqual({
-        intervalMinutes: 60,
         apiKeys: ['test-key-1', 'test-key-2'],
         publishers: ['linkedin', 'glassdoor'],
         country: 'at',
@@ -179,7 +153,6 @@ describe('loadConfig', () => {
     });
 
     it.each([
-      ['JSEARCH_INTERVAL_MINUTES', '0'],
       ['JSEARCH_COUNTRY', 'deu'],
       ['JSEARCH_LANGUAGE', 'german'],
     ])('rejects %s=%s', (name, value) => {
@@ -192,7 +165,7 @@ describe('loadConfig', () => {
         loadConfig({
           ...valid,
           OPENWEBNINJA_API_KEYS: secret,
-          JSEARCH_INTERVAL_MINUTES: '0',
+          JSEARCH_COUNTRY: 'deu',
           JSEARCH_PUBLISHERS: '',
         });
         expect.unreachable();
@@ -202,47 +175,7 @@ describe('loadConfig', () => {
     });
   });
 
-  describe('bambase source', () => {
-    it('is not scheduled until its interval is set, and an empty value counts as unset', () => {
-      expect(loadConfig(valid).sources.bambase).toBeNull();
-      expect(loadConfig({ ...valid, BAMBASE_INTERVAL_MINUTES: '' }).sources.bambase).toBeNull();
-    });
-
-    it('reads the interval in minutes, independent of the other sources', () => {
-      const env = {
-        ...valid,
-        BAMBASE_INTERVAL_MINUTES: '30',
-        BUNDESAGENTUR_INTERVAL_MINUTES: '60',
-      };
-      expect(loadConfig(env).sources).toEqual({
-        bundesagentur: { intervalMinutes: 60 },
-        bambase: { intervalMinutes: 30 },
-        greenhouse: null,
-        lever: null,
-        ashby: null,
-        jsearch: null,
-      });
-    });
-
-    it.each(['0', '-5', '1.5', 'abc'])('rejects the interval %j', (value) => {
-      const env = { ...valid, BAMBASE_INTERVAL_MINUTES: value };
-      expect(() => loadConfig(env)).toThrow(ConfigError);
-      expect(() => loadConfig(env)).toThrow('BAMBASE_INTERVAL_MINUTES');
-    });
-  });
-
   describe('company board sources', () => {
-    it.each([
-      ['greenhouse', 'GREENHOUSE_INTERVAL_MINUTES'],
-      ['lever', 'LEVER_INTERVAL_MINUTES'],
-      ['ashby', 'ASHBY_INTERVAL_MINUTES'],
-    ] as const)('%s is scheduled only when its interval is set', (name, key) => {
-      expect(loadConfig(valid).sources[name]).toBeNull();
-      expect(loadConfig({ ...valid, [key]: '' }).sources[name]).toBeNull();
-      expect(loadConfig({ ...valid, [key]: '45' }).sources[name]).toEqual({ intervalMinutes: 45 });
-      expect(() => loadConfig({ ...valid, [key]: '0' })).toThrow(key);
-    });
-
     it('reads the request rate per host, which must be above zero', () => {
       expect(
         loadConfig({ ...valid, BOARD_REQUESTS_PER_SECOND: '0.5' }).boardRequestsPerSecond,
@@ -629,7 +562,6 @@ describe('secretValues', () => {
       OPENROUTER_MODEL: 'vendor/model',
       AI_BACKUP_OPENROUTER_API_KEY: 'placeholder-backup-key',
       AI_BACKUP_OPENROUTER_MODEL: 'vendor/backup',
-      JSEARCH_INTERVAL_MINUTES: '60',
       OPENWEBNINJA_API_KEYS: 'test-key-1,test-key-2',
       GMAIL_CLIENT_ID: 'placeholder-client-id',
       GMAIL_CLIENT_SECRET: 'placeholder-client-secret',
