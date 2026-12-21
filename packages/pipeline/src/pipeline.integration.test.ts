@@ -631,7 +631,29 @@ describe('pipeline against real Postgres', () => {
       );
     });
 
-    it('counts only completed runs: one with errors leaves the window open', async () => {
+    it('counts a run whose searches all succeeded even when Jobs failed classification', async () => {
+      const windows: (string | undefined)[] = [];
+      const p = createPipeline(
+        handle.db,
+        {
+          poll: (_u, _s, options) => {
+            windows.push(options?.window);
+            return Promise.resolve({ fetched: 0, newPostings: 0, jobIds: [], errors: [] });
+          },
+        },
+        {
+          jobFacts: {
+            classify: () => classified({ errors: ['job facts failed (bad_output) for a Job'] }),
+          },
+        },
+      );
+      const first = await p.execute(USER, 'src-c');
+      await p.execute(USER, 'src-c');
+      expect(first?.status).toBe('completed_with_errors');
+      expect(windows).toEqual(['month', 'today']);
+    });
+
+    it('a run with a failed search leaves the window open', async () => {
       const windows: (string | undefined)[] = [];
       const p = createPipeline(handle.db, {
         poll: (_u, _s, options) => {

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import { SEARCH_WINDOWS, type SearchWindow } from '@job-portal/discovery';
 import {
+  boolean,
   check,
   doublePrecision,
   integer,
@@ -46,6 +47,8 @@ export const runs = pipelineSchema.table(
     aiCostUsd: doublePrecision('ai_cost_usd'),
     /** The Search window this run asked the Source for; null on runs from before it existed. */
     searchWindow: text('search_window').$type<SearchWindow>(),
+    /** Every search of the run succeeded (the poll returned no error), whatever later steps did: the Search window counts from such runs. */
+    searched: boolean('searched').notNull().default(false),
     errors: jsonb('errors').$type<string[]>().notNull().default([]),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     finishedAt: timestamp('finished_at', { withTimezone: true }),
