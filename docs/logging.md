@@ -23,7 +23,7 @@ Context fields come from `withLogContext` and appear on every line written insid
 
 | event | level | fields |
 | --- | --- | --- |
-| `run.start` | info | context only |
+| `run.start` | info | `searchWindow` (the Search window the run asks its Source for) |
 | `step.start` | info | `step` |
 | `step.end` | info, error when the step threw | `step`, `ok`, `durationMs`, the step's counts (discovery `fetched`, `newPostings`, `newJobs`, `errorCount`. Matching `candidates`, `scored`, `tagged`. ai_merge `asked`, `calls`, `items`, `costUsd`, `errorCount`. job_facts `classified`, `candidates`, `scored`, `tagged`, `rejections`, `calls`, `costUsd`, `errorCount`. Notifications `digestSent`, `alertsSent`, `unsent`), or `err` |
 | `run.end` | info, warn with errors, error when failed | `status`, every run count, `aiCostUsd`, `errorCount`, `errors` (the run row's error lines), `durationMs` |
@@ -50,6 +50,9 @@ Context fields come from `withLogContext` and appear on every line written insid
 | `redis.error` | error | `err`: the rate limit Redis connection |
 | `migrate.applied` | info | `module` |
 | `boards.imported`, `boards.marked` | info | the board scripts' counts |
+| `schedule.applied` | info | `schedulers`: the Source schedulers (`<source>@<HH:MM>`) after the worker changed them to match the Run schedule row |
+| `schedule.source_skipped` | warn | `sources`: Source ids in the Run schedule row this worker has not configured (logged when the list changes) |
+| `schedule.reload_failed` | error | `err`: the Run schedule row could not be reread or applied; the old schedulers stay |
 | `job.failed` | error | `job`, `err`: a scheduled tick that threw (the database down before the run row, a mail poll crash) |
 | `worker.error` | error | `err`: BullMQ or Redis trouble |
 | `mcp.tool` | info, warn when the result is an error, error when it threw | `tool`, `isError`, `durationMs` (never the arguments or the result) |
