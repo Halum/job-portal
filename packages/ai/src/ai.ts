@@ -3,7 +3,6 @@ import type { Db } from '@job-portal/db';
 import type { Logger } from '@job-portal/shared';
 import {
   AiError,
-  SNIPPET_CHARS,
   isRunnerWide,
   type FailedAttempt,
   type AiFeature,
@@ -32,6 +31,8 @@ export interface CallRecord {
   durationMs: number;
   outcome: 'ok' | 'error';
   errorClass: string | null;
+  /** The whole unusable answer of a bad_output job_facts or ai_merge call; null otherwise. */
+  answer: string | null;
   createdAt: Date;
 }
 
@@ -73,6 +74,7 @@ export function createAiLog(db: Db): AiLog {
           durationMs: calls.durationMs,
           outcome: calls.outcome,
           errorClass: calls.errorClass,
+          answer: calls.answer,
           createdAt: calls.createdAt,
         })
         .from(calls)
@@ -111,17 +113,17 @@ export interface Ai {
 }
 
 /**
- * Features whose prompts hold public job data only, so an unusable answer may be quoted in the log. Not
- * mail_classify (the owner's mail).
+ * Features whose prompts hold public job data only, so an unusable answer is kept whole in the call table and the
+ * log. Not mail_classify (the owner's mail).
  */
-const SNIPPET_FEATURES: ReadonlySet<AiFeature> = new Set(['job_facts', 'ai_merge']);
+const ANSWER_FEATURES: ReadonlySet<AiFeature> = new Set(['job_facts', 'ai_merge']);
 
 /** The owner's mail never goes to a runner it was not meant for. */
 const NO_BACKUP_FEATURES: ReadonlySet<AiFeature> = new Set(['mail_classify']);
 
 /**
  * `logger` gets one ai.call line per attempt, the same values as the call table plus the Job and Target of
- * the log context; an unusable job_facts or ai_merge answer adds its first characters, a mail_classify answer
+ * the log context; an unusable job_facts or ai_merge answer is kept whole in both, a mail_classify answer
  * never. `backup` answers when the primary fails runner-wide (isRunnerWide), with its own model: the feature
  * models are the primary's.
  */
@@ -141,18 +143,16 @@ export function createAi(
         const started = Date.now();
         const base = { runner: r.name, feature };
         const record = async (
-          call: Omit<CallRecord, 'createdAt'>,
-          snippet?: string,
+          call: Omit<CallRecord, 'createdAt' | 'answer'>,
+          answer?: string,
         ): Promise<void> => {
-          await log.record(userId, call);
-          const quoted =
-            call.errorClass === 'bad_output' &&
-            snippet !== undefined &&
-            SNIPPET_FEATURES.has(feature)
-              ? { snippet: snippet.slice(0, SNIPPET_CHARS) }
-              : {};
+          const kept =
+            call.errorClass === 'bad_output' && answer !== undefined && ANSWER_FEATURES.has(feature)
+              ? answer
+              : null;
+          await log.record(userId, { ...call, answer: kept });
           logger?.[call.outcome === 'ok' ? 'info' : 'warn'](
-            { event: 'ai.call', ...call, ...quoted },
+            { event: 'ai.call', ...call, ...(kept === null ? {} : { answer: kept }) },
             'AI call',
           );
         };
@@ -173,7 +173,7 @@ export function createAi(
               outcome: 'error',
               errorClass: error.errorClass,
             },
-            error.snippet,
+            error.answer,
           );
           throw error;
         }
@@ -199,7 +199,7 @@ export function createAi(
       const failed: FailedAttempt[] = [];
       const fail = (err: AiError, r: AiRunner): AiError => {
         failed.push({ runner: r.name, errorClass: err.errorClass });
-        return new AiError(err.errorClass, err.message, err.snippet, [...failed]);
+        return new AiError(err.errorClass, err.message, err.answer, [...failed]);
       };
       let answered: { value: T; result: AiResult };
       let by = runner;

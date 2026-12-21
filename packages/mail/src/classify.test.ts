@@ -58,3 +58,15 @@ describe('parseClassification', () => {
     expect(() => parseClassification('sorry', ids)).toThrow();
   });
 });
+
+describe('parseClassification keeps what it needs instead of rejecting', () => {
+  it('cuts a summary over 400 characters to 400', () => {
+    const text = JSON.stringify({
+      kind: 'other',
+      jobId: null,
+      confidence: 'low',
+      summary: 's'.repeat(450),
+    });
+    expect(parseClassification(text, []).summary).toBe('s'.repeat(400));
+  });
+});

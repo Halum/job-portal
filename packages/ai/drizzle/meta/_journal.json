@@ -8,6 +8,13 @@
       "when": 1795541890157,
       "tag": "0000_empty_baron_zemo",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1797880998450,
+      "tag": "0001_closed_patch",
+      "breakpoints": true
     }
   ]
 }

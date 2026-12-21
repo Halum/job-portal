@@ -81,7 +81,7 @@ describe('ai.call log line', () => {
     });
   });
 
-  it('adds the first 200 characters of an unusable ai_merge answer', async () => {
+  it('adds the whole of an unusable ai_merge answer', async () => {
     const { logger, parsed } = collect();
     const answer = 'not json '.repeat(40);
     const ai = createAi(
@@ -91,10 +91,10 @@ describe('ai.call log line', () => {
       logger,
     );
     await expect(ai.run('user-1', 'ai_merge', 'prompt', parseJson)).rejects.toThrow(AiError);
-    expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', snippet: answer.slice(0, 200) });
+    expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', answer });
   });
 
-  it('adds the snippet a runner attached to its own bad_output error', async () => {
+  it('adds the answer a runner attached to its own bad_output error', async () => {
     const { logger, parsed } = collect();
     const ai = createAi(
       noLog,
@@ -105,7 +105,7 @@ describe('ai.call log line', () => {
       logger,
     );
     await expect(ai.run('user-1', 'ai_merge', 'prompt', parseJson)).rejects.toThrow(AiError);
-    expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', snippet: 'raw output' });
+    expect(parsed()[0]).toMatchObject({ errorClass: 'bad_output', answer: 'raw output' });
   });
 
   it("never logs the answer of a mail_classify call, which is about the owner's mail", async () => {
@@ -132,7 +132,7 @@ describe('ai.call log line', () => {
     );
     expect(lines).toHaveLength(2);
     expect(lines.join('')).not.toContain('known-value');
-    expect(lines.join('')).not.toContain('snippet');
+    expect(lines.join('')).not.toContain('"answer"');
   });
 });
 

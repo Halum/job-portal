@@ -124,6 +124,29 @@ describe('AI call log against real Postgres', () => {
     expect(asked).toEqual(['m-fit', undefined, 'm-fit']);
   });
 
+  it('stores the whole unusable answer of a job_facts or ai_merge call, never one of mail_classify', async () => {
+    const log = createAiLog(handle.db);
+    const ai = createAi(log, runner);
+    const answer = '{"languages": ' + '"x", '.repeat(100);
+    next = () => Promise.resolve(ok({ text: answer }));
+    for (const feature of ['job_facts', 'ai_merge', 'mail_classify'] as const) {
+      await expect(ai.run(USER, feature, 'p', parse)).rejects.toMatchObject({
+        errorClass: 'bad_output',
+      });
+    }
+    next = () => Promise.reject(new AiError('bad_output', 'runner says no', 'raw runner output'));
+    await expect(ai.run(USER, 'ai_merge', 'p', parse)).rejects.toBeInstanceOf(AiError);
+    next = () => Promise.resolve(ok());
+    await ai.run(USER, 'job_facts', 'p', parse);
+    expect((await log.recent(USER, 5)).map((c) => [c.feature, c.answer])).toEqual([
+      ['job_facts', null],
+      ['ai_merge', 'raw runner output'],
+      ['mail_classify', null],
+      ['ai_merge', answer],
+      ['job_facts', answer],
+    ]);
+  });
+
   it('totals of a user with no calls are zero', async () => {
     expect(await createAiLog(handle.db).totals('00000000-0000-4000-8000-0000000000ff')).toEqual({
       calls: 0,

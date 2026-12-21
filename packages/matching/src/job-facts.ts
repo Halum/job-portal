@@ -12,6 +12,7 @@ import {
   unfence,
   postingDescription,
   requirementSchema,
+  type LanguageRequirement,
   type PostingLanguage,
   type RoleFamily,
 } from './scoring';
@@ -46,26 +47,55 @@ export const ROLE_FAMILY_DEFINITIONS: Record<RoleFamily, string> = {
 
 const familySchema = z.enum(ROLE_FAMILIES);
 
-/** What the model returns for one posting: closed choices, and short reasons and flags for display only. */
+const MAX_SECONDARY_FAMILIES = 2;
+const MAX_LANGUAGES = 5;
+const MAX_NOTES = 5;
+const MAX_NOTE_CHARS = 300;
+const MAX_YEARS = 50;
+
+/** A list of short notes: more than the maximum keeps the first ones, a longer note is cut. */
+const notes = z
+  .array(z.string().transform((s) => s.slice(0, MAX_NOTE_CHARS)))
+  .transform((a) => a.slice(0, MAX_NOTES));
+
+/** Required languages first, then German, then the rest in answer order (the sort is stable). */
+const languageRank = (l: LanguageRequirement): number =>
+  l.required === 'required' ? 0 : l.language === 'de' ? 1 : 2;
+
+/**
+ * What the model returns for one posting: closed choices, and short reasons and flags for display only. An answer
+ * that gives more than a field allows is reduced to what we need, never refused (ADR agent 0038); a value outside a
+ * closed choice, a missing field or text that is not JSON is still refused.
+ */
 export const jobFactsAnswerSchema = z
   .object({
     primaryFamily: familySchema,
-    secondaryFamilies: z.array(familySchema).max(2),
+    secondaryFamilies: z.array(familySchema),
     seniority: z.enum(SENIORITIES),
     employmentType: z.enum(EMPLOYMENT_TYPES),
     workMode: z.enum(WORK_MODES),
     inGermany: z.enum(IN_GERMANY),
-    yearsRequired: z.number().int().min(0).max(50).nullable(),
-    languages: z.array(requirementSchema).max(5),
-    reasons: z.array(z.string().max(300)).max(5),
-    redFlags: z.array(z.string().max(300)).max(5),
+    yearsRequired: z
+      .number()
+      .int()
+      .min(0)
+      .transform((n) => Math.min(n, MAX_YEARS))
+      .nullable(),
+    languages: z
+      .array(requirementSchema)
+      .transform((a) =>
+        [...a].sort((x, y) => languageRank(x) - languageRank(y)).slice(0, MAX_LANGUAGES),
+      ),
+    reasons: notes,
+    redFlags: notes,
   })
-  .refine(
-    (a) =>
-      new Set(a.secondaryFamilies).size === a.secondaryFamilies.length &&
-      !a.secondaryFamilies.includes(a.primaryFamily),
-    { error: 'secondary families repeat each other or the primary family' },
-  );
+  .transform((a) => ({
+    ...a,
+    // Repeats of each other or of the primary family are dropped, then the first ones kept.
+    secondaryFamilies: [...new Set(a.secondaryFamilies)]
+      .filter((f) => f !== a.primaryFamily)
+      .slice(0, MAX_SECONDARY_FAMILIES),
+  }));
 export type JobFactsAnswer = z.infer<typeof jobFactsAnswerSchema>;
 
 /** The Job facts as stored: the model's answer plus the posting language read in code. */
@@ -75,7 +105,7 @@ export type JobFacts = JobFactsAnswer & {
   germanImplied: boolean;
 };
 
-/** Throws when the answer is not JSON of the expected shape (an unknown choice or a repeated family included). */
+/** Throws when the answer is not JSON of the expected shape (an unknown choice included); excess is reduced, not refused. */
 export function parseJobFacts(text: string): JobFactsAnswer {
   return jobFactsAnswerSchema.parse(JSON.parse(unfence(text)));
 }
