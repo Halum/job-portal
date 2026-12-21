@@ -1,7 +1,7 @@
 import { and, asc, eq, gt, gte, inArray, isNull, ne, or, sql } from 'drizzle-orm';
 import type { Db, DbTx } from '@job-portal/db';
 import type { Logger } from '@job-portal/shared';
-import type { Source } from './source';
+import type { FetchOptions, Source } from './source';
 import { companyKey, urlKey } from './keys';
 import { siteJobId } from './site-job';
 import {
@@ -87,7 +87,7 @@ export interface ListJobsOptions {
 
 export interface Discovery {
   /** Fetches one Source for the user and stores its postings; a Posting seen again is updated. */
-  poll: (userId: string, sourceId: string) => Promise<PollResult>;
+  poll: (userId: string, sourceId: string, options?: FetchOptions) => Promise<PollResult>;
   /** Jobs ordered and paged by Job id. */
   listJobs: (
     userId: string,
@@ -371,10 +371,10 @@ export function createDiscovery(db: Db, sources: Source[], logger?: Logger): Dis
   const byId = new Map(sources.map((s) => [s.id, s]));
 
   return {
-    async poll(userId, sourceId) {
+    async poll(userId, sourceId, options) {
       const source = byId.get(sourceId);
       if (!source) throw new Error(`unknown source: ${sourceId}`);
-      const { postings: fetched, errors } = await source.fetch();
+      const { postings: fetched, errors } = await source.fetch(options);
       let newPostings = 0;
       const jobIds = new Set<string>();
       for (const p of fetched) {

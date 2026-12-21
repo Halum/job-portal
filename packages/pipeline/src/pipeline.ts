@@ -1,10 +1,16 @@
 import { and, desc, eq, lt, sql, type SQL } from 'drizzle-orm';
 import type { Db } from '@job-portal/db';
-import { emptyAiMergeResult, type AiMerge, type Discovery } from '@job-portal/discovery';
+import {
+  emptyAiMergeResult,
+  type AiMerge,
+  type Discovery,
+  type SearchWindow,
+} from '@job-portal/discovery';
 import { emptyClassifyResult, type Matching } from '@job-portal/matching';
 import type { Notifications } from '@job-portal/notifications';
 import { errorMessage, withLogContext, type Logger } from '@job-portal/shared';
-import { runs, type RunStatus } from './schema';
+import { runs, schedule, type RunStatus } from './schema';
+import { searchWindow } from './window';
 
 export interface Run {
   id: string;
@@ -27,9 +33,19 @@ export interface Run {
   aiCalls: number;
   /** null when no call reported a cost. */
   aiCostUsd: number | null;
+  /** The Search window the run asked its Source for; null on runs from before it existed. */
+  searchWindow: SearchWindow | null;
   errors: string[];
   startedAt: Date;
   finishedAt: Date | null;
+}
+
+/** The Run schedule row (see the schedule table). */
+export interface RunSchedule {
+  /** HH:MM in Europe/Berlin. */
+  runTimes: string[];
+  longestWindow: SearchWindow;
+  sources: string[];
 }
 
 export interface Pipeline {
@@ -43,6 +59,8 @@ export interface Pipeline {
    * which may belong to another live worker, is left alone. Returns how many.
    */
   failStaleRuns: () => Promise<number>;
+  /** The Run schedule row, read fresh on every call. */
+  getSchedule: () => Promise<RunSchedule>;
   /** The user's Runs, newest first. */
   listRuns: (userId: string, limit: number) => Promise<Run[]>;
 }
@@ -61,6 +79,7 @@ const columns = {
   aiMergeItems: runs.aiMergeItems,
   aiCalls: runs.aiCalls,
   aiCostUsd: runs.aiCostUsd,
+  searchWindow: runs.searchWindow,
   errors: runs.errors,
   startedAt: runs.startedAt,
   finishedAt: runs.finishedAt,
@@ -198,11 +217,37 @@ export function createPipeline(
     errorCount: errors.length,
   });
 
+  const getSchedule = async (): Promise<RunSchedule> => {
+    const [row] = await db
+      .select({
+        runTimes: schedule.runTimes,
+        longestWindow: schedule.longestWindow,
+        sources: schedule.sources,
+      })
+      .from(schedule);
+    if (!row) throw new Error('the run schedule row is missing');
+    return row;
+  };
+
+  /** The Search window of a new run: since the start of this source's last completed run. */
+  const windowFor = async (userId: string, sourceId: string): Promise<SearchWindow> => {
+    const [{ longestWindow }, [last]] = await Promise.all([
+      getSchedule(),
+      db
+        .select({ ms: sql<string | null>`extract(epoch from now() - max(${runs.startedAt})) * 1000` })
+        .from(runs)
+        .where(
+          and(eq(runs.userId, userId), eq(runs.sourceId, sourceId), eq(runs.status, 'completed')),
+        ),
+    ]);
+    return searchWindow(last?.ms == null ? null : Number(last.ms), longestWindow);
+  };
+
   /** One run after its row exists. */
   const runOnce = async (
     userId: string,
     sourceId: string,
-    started: { id: string; startedAt: Date },
+    started: { id: string; startedAt: Date; searchWindow: SearchWindow },
   ): Promise<Run> => {
     /** Never throws: a failed Notifications step is returned as an error line. */
     const notify = async (failing: string[], checked: string[]): Promise<string[]> => {
@@ -251,7 +296,7 @@ export function createPipeline(
     try {
       const { fetched, newPostings, jobIds, errors } = await step(
         'discovery',
-        () => discovery.poll(userId, sourceId),
+        () => discovery.poll(userId, sourceId, { window: started.searchWindow }),
         (r) => ({
           fetched: r.fetched,
           newPostings: r.newPostings,
@@ -333,17 +378,18 @@ export function createPipeline(
     async execute(userId, sourceId) {
       // A lost run would otherwise hold the one-active-run index until the next worker start.
       await failLost(eq(runs.userId, userId), eq(runs.sourceId, sourceId));
+      const window = await windowFor(userId, sourceId);
       const [started] = await db
         .insert(runs)
-        .values({ userId, sourceId, status: 'running' })
+        .values({ userId, sourceId, status: 'running', searchWindow: window })
         .onConflictDoNothing()
         .returning({ id: runs.id, startedAt: runs.startedAt });
       if (!started) return null;
 
       return withLogContext({ runId: started.id, source: sourceId, userId }, async () => {
         const t = Date.now();
-        log?.info({ event: 'run.start' }, 'run started');
-        const run = await runOnce(userId, sourceId, started);
+        log?.info({ event: 'run.start', searchWindow: window }, 'run started');
+        const run = await runOnce(userId, sourceId, { ...started, searchWindow: window });
         const {
           id: _id,
           sourceId: _source,
@@ -371,6 +417,8 @@ export function createPipeline(
     failStaleRuns() {
       return failLost();
     },
+
+    getSchedule,
 
     listRuns(userId, limit) {
       return db

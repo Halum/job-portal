@@ -43,6 +43,13 @@
       "when": 1797805009052,
       "tag": "0005_overrated_shaman",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797815465120,
+      "tag": "0006_aberrant_doctor_faustus",
+      "breakpoints": true
     }
   ]
 }
