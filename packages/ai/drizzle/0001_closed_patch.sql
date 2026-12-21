@@ -1,0 +1,1 @@
+ALTER TABLE "ai"."calls" ADD COLUMN "answer" text;

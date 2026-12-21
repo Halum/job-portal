@@ -15,7 +15,8 @@ const answerSchema = z.object({
   kind: z.enum(MAIL_KINDS),
   jobId: z.string().nullable(),
   confidence: z.enum(['high', 'low']),
-  summary: z.string().max(400),
+  /** A summary over 400 characters is cut, never refused (ADR agent 0038). */
+  summary: z.string().transform((s) => s.slice(0, 400)),
 });
 
 export interface Classification {

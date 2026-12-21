@@ -1,5 +1,7 @@
 # The Run schedule is one database row and each run searches since the last completed run
 
+Superseded in part by ADR agent 0038: the Search window counts from the last run whose poll returned without an error line (`runs.searched`), not the last run with status completed, and with no such run it is the longest catch-up window. The rest stands.
+
 Ticket GitHub issue #60 (grilling 2026-12-21): Sources run at set times of day instead of a fixed interval, each run asks the job APIs only for jobs posted since the last fully completed run, and the owner tunes both without a redeploy (a UI comes later).
 
 The Run schedule is one row in the pipeline module's table `pipeline.schedule`, seeded by its migration: `run_times` (HH:MM in Europe/Berlin, default 10:00 and 18:00), `longest_window` (the longest catch-up window, default month) and `sources` (the Source ids that run, default jsearch). It is edited directly in the database, with no MCP tool and no UI yet. Check constraints refuse a second row, a run time that is not a time of day, a NULL run time or Source, and a window outside the list. `Pipeline.getSchedule` reads it.

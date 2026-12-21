@@ -229,7 +229,7 @@ export function createPipeline(
     return row;
   };
 
-  /** The Search window of a new run: since the start of this source's last completed run. */
+  /** The Search window of a new run: since the start of this source's last run whose searches all succeeded. */
   const windowFor = async (userId: string, sourceId: string): Promise<SearchWindow> => {
     const [{ longestWindow }, [last]] = await Promise.all([
       getSchedule(),
@@ -238,9 +238,7 @@ export function createPipeline(
           ms: sql<string | null>`extract(epoch from now() - max(${runs.startedAt})) * 1000`,
         })
         .from(runs)
-        .where(
-          and(eq(runs.userId, userId), eq(runs.sourceId, sourceId), eq(runs.status, 'completed')),
-        ),
+        .where(and(eq(runs.userId, userId), eq(runs.sourceId, sourceId), eq(runs.searched, true))),
     ]);
     return searchWindow(last?.ms == null ? null : Number(last.ms), longestWindow);
   };
@@ -281,7 +279,7 @@ export function createPipeline(
         | 'aiCalls'
         | 'aiCostUsd'
         | 'errors'
-      >,
+      > & { searched: boolean },
     ): Promise<Run> => {
       // Only a run still "running" may finish: one failed as lost keeps its failed row.
       const [run] = await db
@@ -306,6 +304,8 @@ export function createPipeline(
           errorCount: r.errors.length,
         }),
       );
+      // Read before later steps add their error lines: those never make the search a failure.
+      const searched = errors.length === 0;
       let matched = { candidates: 0, scored: 0, tagged: 0 };
       if (matching) {
         try {
@@ -340,6 +340,7 @@ export function createPipeline(
       errors.push(...(await notify(seen.failing, seen.checked)));
       return await finish({
         status: errors.length > 0 ? 'completed_with_errors' : 'completed',
+        searched,
         fetched,
         newPostings,
         // The column keeps its name for the dashboard; it counts the pairs that became candidates.
@@ -361,6 +362,7 @@ export function createPipeline(
       const key = `source:${sourceId}`;
       return finish({
         status: 'failed',
+        searched: false,
         fetched: 0,
         newPostings: 0,
         prerankPassed: 0,

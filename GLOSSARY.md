@@ -33,7 +33,7 @@ Terms name things in code, database, tests and issues. Source of truth: the spec
 - **Run**: one execution of the Pipeline for one Source, with its counts and errors.
 - **Run schedule**: the one database row that says which Sources run and at which run times, and the longest catch-up window. It is edited directly in the database and reread by the worker every few minutes.
 - **Run time**: a time of day (HH:MM, Europe/Berlin) in the Run schedule at which every listed Source runs.
-- **Search window**: how far back a Run asks its Source for postings (today, 3days, week or month): the smallest that covers the time since the last completed Run of that Source (today only up to 12 hours), never past the longest catch-up window.
+- **Search window**: how far back a Run asks its Source for postings (today, 3days, week or month): the smallest that covers the time since the last Run of that Source whose poll returned without an error line (`runs.searched`: a failed search or a Posting that could not be stored counts as an error, an error of a later step such as classification does not) (today only up to 12 hours), never past the longest catch-up window.
 - **Longest catch-up window**: the Run schedule's cap on the Search window, also the window of a Source's first Run.
 - **Digest**: the notification message listing Jobs that newly gained a Target tag in a Run.
 - **Review item**: a question the system cannot settle alone (ai_merge, ai_fit_rejection, mail_match) that waits for the user's decision.

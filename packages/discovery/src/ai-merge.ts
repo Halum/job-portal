@@ -80,7 +80,15 @@ export interface AiMerge {
   ) => Promise<void>;
 }
 
-const answerSchema = z.object({ same: z.boolean(), reason: z.string().max(300).optional() });
+/** A longer reason is cut, never refused (ADR agent 0038). */
+const MAX_REASON_CHARS = 300;
+const answerSchema = z.object({
+  same: z.boolean(),
+  reason: z
+    .string()
+    .transform((s) => s.slice(0, MAX_REASON_CHARS))
+    .optional(),
+});
 
 /** Models sometimes wrap JSON in a code fence; the answer is the JSON inside it. */
 const unfence = (s: string): string =>

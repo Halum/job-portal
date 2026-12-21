@@ -13,7 +13,7 @@ import {
 /** Each module owns one Postgres schema; no other module queries it. */
 export const aiSchema = pgSchema('ai');
 
-/** One row per AI call, good or failed. Never holds the prompt or the answer. */
+/** One row per AI call, good or failed. Never holds the prompt; holds the answer only when it was unusable (see answer). */
 export const calls = aiSchema.table(
   'calls',
   {
@@ -32,6 +32,8 @@ export const calls = aiSchema.table(
     durationMs: integer('duration_ms').notNull(),
     outcome: text('outcome').$type<'ok' | 'error'>().notNull(),
     errorClass: text('error_class'),
+    /** The whole unusable answer of a bad_output job_facts or ai_merge call; null otherwise, and always for mail_classify. */
+    answer: text('answer'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
