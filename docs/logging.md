@@ -54,7 +54,7 @@ Context fields come from `withLogContext` and appear on every line written insid
 | `schedule.source_skipped` | warn | `sources`: Source ids in the Run schedule row this worker has not configured (logged when the list changes) |
 | `schedule.reload_failed` | error | `err`: the Run schedule row could not be reread or applied, and the old schedulers stay |
 | `job.failed` | error | `job`, `err`: a scheduled tick that threw (the database down before the run row, a mail poll crash) |
-| `worker.error` | error | `err`: BullMQ or Redis trouble; while Redis is down the worker retries at least every few seconds and each failed attempt is a line, and it reconnects by itself |
+| `worker.error` | error | `err`: BullMQ or Redis trouble; while Redis is down the worker retries every few seconds at most and reconnects by itself, and each failed attempt gives several lines (two connections, both reported through the Worker) |
 | `mcp.tool` | info, warn when the result is an error, error when it threw | `tool`, `isError`, `durationMs` (never the arguments or the result) |
 | `tool.error` | error | `tool` when known, `err`: a tool failed outside its expected refusals |
 | `board.verify_failed` | warn | `err`: add_board could not fetch the board |

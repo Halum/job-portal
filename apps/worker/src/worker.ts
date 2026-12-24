@@ -1,4 +1,4 @@
-import { Queue, Worker } from 'bullmq';
+import { Queue, Worker, type Job } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { Pipeline } from '@job-portal/pipeline';
 import { withLogContext, type Logger } from '@job-portal/shared';
@@ -39,6 +39,8 @@ const TIME_ZONE = 'Europe/Berlin';
 const DEFAULT_SCHEDULE_RECHECK_MS = 5 * 60_000;
 /** The longest wait between two attempts to reach a Redis that went away. */
 const MAX_RECONNECT_DELAY_MS = 3_000;
+/** Slack for a reconnect timer that fires a little after its due time. */
+const RETRY_MARGIN_MS = 100;
 
 /** A daily cron pattern for HH:MM (the row's check constraint guarantees the shape). */
 const dailyAt = (time: string): string => {
@@ -65,15 +67,21 @@ export async function startWorker({
   scheduleRecheckMs = DEFAULT_SCHEDULE_RECHECK_MS,
 }: WorkerOptions): Promise<WorkerHandle> {
   /**
-   * Off until Redis answered once, so an unreachable Redis fails the start, and off again on close, so a close while
-   * Redis is down ends. BullMQ duplicates this connection with its options, so its blocking connection follows it too.
+   * Off until Redis answered once, so an unreachable Redis fails the start, and off again on close. BullMQ duplicates
+   * this connection with its options, so its blocking connection follows it too.
    */
   let reconnect = false;
+  /** When the last scheduled reconnect attempt of any of these connections is due. */
+  let retryDueAt = 0;
   const connection = new Redis(redisUrl, {
     maxRetriesPerRequest: null, // required by BullMQ
     connectTimeout: connectTimeoutMs,
-    retryStrategy: (attempt) =>
-      reconnect ? Math.min(attempt * 200, MAX_RECONNECT_DELAY_MS) : null,
+    retryStrategy: (attempt) => {
+      if (!reconnect) return null;
+      const delay = Math.min(attempt * 200, MAX_RECONNECT_DELAY_MS);
+      retryDueAt = Math.max(retryDueAt, Date.now() + delay);
+      return delay;
+    },
   });
   const queue = new Queue(QUEUE, { connection });
   let worker: Worker | undefined;
@@ -84,11 +92,20 @@ export async function startWorker({
   let recheck: ReturnType<typeof setInterval> | undefined;
   /** The reconcile in flight, so close never pulls the queue out from under it. */
   let reconciling: Promise<void> | null = null;
+  /** The tick being run, settled either way, so a close while Redis is away still lets it finish. */
+  let ticking: Promise<unknown> = Promise.resolve();
   const close = async (): Promise<void> => {
-    reconnect = false;
     clearInterval(recheck);
-    await reconciling;
-    await worker?.close();
+    const redisUp = (): boolean =>
+      connection.status === 'ready' && Date.now() > retryDueAt + RETRY_MARGIN_MS;
+    if (!redisUp()) await ticking;
+    reconnect = false;
+    // While a connection waits for its next attempt, BullMQ's normal close cancels that attempt and then waits
+    // forever for the connection to end. A forced close does not wait, neither for that nor for a job (awaited above);
+    // a reconcile stuck on the lost connection is left behind.
+    const force = !redisUp();
+    if (!force) await reconciling;
+    await worker?.close(force);
     await queue.close();
     connection.disconnect();
   };
@@ -167,34 +184,39 @@ export async function startWorker({
       );
     }
 
+    const runTick = async (job: Job): Promise<void> => {
+      if (job.name === MAIL_JOB) {
+        await withLogContext({ job: MAIL_JOB, userId }, async () => {
+          const t = Date.now();
+          const outcome = mail ? await mail.run() : {};
+          logger.info(
+            { event: 'mail.poll', ...outcome, durationMs: Date.now() - t },
+            'mail poll done',
+          );
+        });
+        return;
+      }
+      if (job.name === GONE_COLD) {
+        await withLogContext({ job: GONE_COLD, userId }, async () => {
+          const moved = goneCold ? await goneCold.run() : 0;
+          logger.info({ event: 'gone_cold.check', moved }, 'gone cold check done');
+        });
+        return;
+      }
+      // The Pipeline logs the run itself (run.start, step lines, run.end).
+      const run = await pipeline.execute(userId, job.name);
+      if (run === null)
+        logger.warn(
+          { event: 'run.skipped', source: job.name },
+          'run skipped: one is already active',
+        );
+    };
     worker = new Worker(
       QUEUE,
-      async (job) => {
-        if (job.name === MAIL_JOB) {
-          await withLogContext({ job: MAIL_JOB, userId }, async () => {
-            const t = Date.now();
-            const outcome = mail ? await mail.run() : {};
-            logger.info(
-              { event: 'mail.poll', ...outcome, durationMs: Date.now() - t },
-              'mail poll done',
-            );
-          });
-          return;
-        }
-        if (job.name === GONE_COLD) {
-          await withLogContext({ job: GONE_COLD, userId }, async () => {
-            const moved = goneCold ? await goneCold.run() : 0;
-            logger.info({ event: 'gone_cold.check', moved }, 'gone cold check done');
-          });
-          return;
-        }
-        // The Pipeline logs the run itself (run.start, step lines, run.end).
-        const run = await pipeline.execute(userId, job.name);
-        if (run === null)
-          logger.warn(
-            { event: 'run.skipped', source: job.name },
-            'run skipped: one is already active',
-          );
+      (job) => {
+        const tick = runTick(job);
+        ticking = tick.catch(() => undefined);
+        return tick;
       },
       { connection, concurrency: 1 },
     );
