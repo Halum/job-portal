@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
@@ -35,6 +36,18 @@ const fakeFetch: typeof fetch = (input) => {
     new Response(url.startsWith('https://bambase.de') ? bambaseFixture : fixture, { status: 200 }),
   );
 };
+
+/** A host port free right now, so a Redis started twice on it keeps its URL. */
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const server = createServer().once('error', reject);
+    server.listen(0, () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => {
+        resolve(port);
+      });
+    });
+  });
 
 async function eventually<T>(read: () => Promise<T | undefined>, ms = 15_000): Promise<T> {
   const deadline = Date.now() + ms;
@@ -251,6 +264,58 @@ describe('worker against real Postgres and Redis', () => {
     expect(await queue.getJobSchedulers()).toEqual([]);
     await queue.close();
   });
+
+  it('reconnects after Redis went away: the reconcile and a tick work again, and a close while it is down ends', async () => {
+    const port = await freePort();
+    const startRedis = (): Promise<StartedRedisContainer> =>
+      new RedisContainer('redis:7-alpine')
+        .withExposedPorts({ container: 6379, host: port })
+        .start();
+    let own = await startRedis();
+    const redisUrl = own.getConnectionUrl();
+    let checks = 0;
+    try {
+      await setSchedule('{10:00}', '{bambase}');
+      worker = await startWorker({
+        redisUrl,
+        pipeline,
+        userId: USER,
+        sources: ['bambase'],
+        goneCold: {
+          intervalMinutes: 1440,
+          run: () => {
+            checks += 1;
+            return Promise.resolve(0);
+          },
+        },
+        logger,
+        scheduleRecheckMs: 200,
+      });
+      await eventually(() => Promise.resolve(checks > 0 ? true : undefined));
+
+      await own.stop();
+      await new Promise((r) => setTimeout(r, 1_000)); // several reconciles and reconnects fail
+      own = await startRedis();
+
+      const connection = new Redis(redisUrl);
+      const queue = new Queue('pipeline', { connection });
+      // The new Redis is empty: only a reconcile that worked puts the scheduler there.
+      await eventually(async () =>
+        (await queue.getJobSchedulers()).some((s) => s.key === 'bambase@10:00') ? true : undefined,
+      );
+      const before = checks;
+      await queue.add('gone-cold', {});
+      await eventually(() => Promise.resolve(checks > before ? true : undefined));
+      await queue.close();
+      connection.disconnect();
+
+      await own.stop();
+      await worker.close();
+      worker = undefined;
+    } finally {
+      await own.stop().catch(() => undefined);
+    }
+  }, 60_000);
 
   it('fails fast when Redis is unreachable', async () => {
     await expect(

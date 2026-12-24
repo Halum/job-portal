@@ -37,6 +37,8 @@ const MAIL_JOB = 'mail';
 /** Run times in the Run schedule row are times of day here. */
 const TIME_ZONE = 'Europe/Berlin';
 const DEFAULT_SCHEDULE_RECHECK_MS = 5 * 60_000;
+/** The longest wait between two attempts to reach a Redis that went away. */
+const MAX_RECONNECT_DELAY_MS = 3_000;
 
 /** A daily cron pattern for HH:MM (the row's check constraint guarantees the shape). */
 const dailyAt = (time: string): string => {
@@ -62,17 +64,28 @@ export async function startWorker({
   connectTimeoutMs = 10_000,
   scheduleRecheckMs = DEFAULT_SCHEDULE_RECHECK_MS,
 }: WorkerOptions): Promise<WorkerHandle> {
+  /**
+   * Off until Redis answered once, so an unreachable Redis fails the start, and off again on close, so a close while
+   * Redis is down ends. BullMQ duplicates this connection with its options, so its blocking connection follows it too.
+   */
+  let reconnect = false;
   const connection = new Redis(redisUrl, {
     maxRetriesPerRequest: null, // required by BullMQ
     connectTimeout: connectTimeoutMs,
-    retryStrategy: () => null,
+    retryStrategy: (attempt) =>
+      reconnect ? Math.min(attempt * 200, MAX_RECONNECT_DELAY_MS) : null,
   });
   const queue = new Queue(QUEUE, { connection });
   let worker: Worker | undefined;
+  // The Worker reports the shared connection's errors once it exists; without a listener BullMQ prints them raw.
+  queue.on('error', (err) => {
+    if (!worker) logger.error({ event: 'worker.error', err }, 'worker error');
+  });
   let recheck: ReturnType<typeof setInterval> | undefined;
   /** The reconcile in flight, so close never pulls the queue out from under it. */
   let reconciling: Promise<void> | null = null;
   const close = async (): Promise<void> => {
+    reconnect = false;
     clearInterval(recheck);
     await reconciling;
     await worker?.close();
@@ -81,6 +94,7 @@ export async function startWorker({
   };
   try {
     await queue.waitUntilReady();
+    reconnect = true;
     const stale = await pipeline.failStaleRuns();
     if (stale > 0) logger.warn({ event: 'run.stale', stale }, 'marked runs left running as failed');
 
