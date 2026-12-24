@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { createServer, type AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testcontainers/postgresql';
 import { RedisContainer, type StartedRedisContainer } from '@testcontainers/redis';
@@ -35,6 +36,18 @@ const fakeFetch: typeof fetch = (input) => {
     new Response(url.startsWith('https://bambase.de') ? bambaseFixture : fixture, { status: 200 }),
   );
 };
+
+/** A host port free right now, so a Redis started twice on it keeps its URL. */
+const freePort = (): Promise<number> =>
+  new Promise((resolve, reject) => {
+    const server = createServer().once('error', reject);
+    server.listen(0, () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => {
+        resolve(port);
+      });
+    });
+  });
 
 async function eventually<T>(read: () => Promise<T | undefined>, ms = 15_000): Promise<T> {
   const deadline = Date.now() + ms;
@@ -250,6 +263,129 @@ describe('worker against real Postgres and Redis', () => {
     worker = await start([]);
     expect(await queue.getJobSchedulers()).toEqual([]);
     await queue.close();
+  });
+
+  /** A Redis of its own that a test can stop and start again under the same URL. */
+  const ownRedis = async (): Promise<{
+    url: string;
+    start: () => Promise<void>;
+    stop: () => Promise<void>;
+  }> => {
+    const port = await freePort();
+    let container: StartedRedisContainer | undefined;
+    const start = async (): Promise<void> => {
+      container = await new RedisContainer('redis:7-alpine')
+        .withExposedPorts({ container: 6379, host: port })
+        .start();
+    };
+    await start();
+    const url = container?.getConnectionUrl() ?? '';
+    return {
+      url,
+      start,
+      stop: async () => {
+        await container?.stop();
+        container = undefined;
+      },
+    };
+  };
+
+  it('reconnects after Redis went away: the reconcile and a tick work again', async () => {
+    const own = await ownRedis();
+    let checks = 0;
+    try {
+      await setSchedule('{10:00}', '{bambase}');
+      worker = await startWorker({
+        redisUrl: own.url,
+        pipeline,
+        userId: USER,
+        sources: ['bambase'],
+        goneCold: {
+          intervalMinutes: 1440,
+          run: () => {
+            checks += 1;
+            return Promise.resolve(0);
+          },
+        },
+        logger,
+        scheduleRecheckMs: 200,
+      });
+      await eventually(() => Promise.resolve(checks > 0 ? true : undefined));
+
+      await own.stop();
+      await new Promise((r) => setTimeout(r, 1_000)); // several reconnects fail
+      await own.start();
+
+      const connection = new Redis(own.url);
+      const queue = new Queue('pipeline', { connection });
+      // The new Redis is empty: only a reconcile that worked puts the scheduler there.
+      await eventually(async () =>
+        (await queue.getJobSchedulers()).some((s) => s.key === 'bambase@10:00') ? true : undefined,
+      );
+      const before = checks;
+      await queue.add('gone-cold', {});
+      await eventually(() => Promise.resolve(checks > before ? true : undefined));
+      await queue.close();
+      connection.disconnect();
+      await worker.close();
+      worker = undefined;
+    } finally {
+      await own.stop();
+    }
+  }, 60_000);
+
+  it('ends a close while Redis is down and no reconcile is in flight', async () => {
+    const own = await ownRedis();
+    try {
+      // The default recheck interval: nothing else holds the close until the connections gave up.
+      const closing = await startWorker({
+        redisUrl: own.url,
+        pipeline,
+        userId: USER,
+        sources: [],
+        logger,
+      });
+      await own.stop();
+      await new Promise((r) => setTimeout(r, 1_000)); // between two reconnect attempts
+      const ended = await Promise.race([
+        closing.close().then(() => 'closed'),
+        new Promise((r) => setTimeout(r, 8_000, 'still closing after 8 s')),
+      ]);
+      expect(ended).toBe('closed');
+    } finally {
+      await own.stop();
+    }
+  });
+
+  it('lets a running check finish when it closes while Redis is down', async () => {
+    const own = await ownRedis();
+    let started = false;
+    let finished = false;
+    try {
+      const closing = await startWorker({
+        redisUrl: own.url,
+        pipeline,
+        userId: USER,
+        sources: [],
+        goneCold: {
+          intervalMinutes: 1440,
+          run: async () => {
+            started = true;
+            await new Promise((r) => setTimeout(r, 3_000));
+            finished = true;
+            return 0;
+          },
+        },
+        logger,
+      });
+      await eventually(() => Promise.resolve(started ? true : undefined));
+      await own.stop();
+      expect(finished).toBe(false);
+      await closing.close();
+      expect(finished).toBe(true);
+    } finally {
+      await own.stop();
+    }
   });
 
   it('fails fast when Redis is unreachable', async () => {

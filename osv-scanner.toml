@@ -1,0 +1,32 @@
+# Read by osv-scanner next to pnpm-lock.yaml, in the pre-commit hook and in CI.
+# domutils 3 comes with cheerio, whose newest release needs it; issue #64 replaces cheerio and removes these entries.
+
+[[IgnoredVulns]]
+id = "GHSA-42h4-gpjh-8xhf"
+effectiveUntil = 2027-01-31
+reason = "Issue #64: denial of service on deeply nested documents; cheerio only parses pages of one fixed host (bambase)"
+
+[[IgnoredVulns]]
+id = "GHSA-5pwf-qwq7-cwxj"
+effectiveUntil = 2027-01-31
+reason = "Issue #64: denial of service on deeply nested documents; cheerio only parses pages of one fixed host (bambase)"
+
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr"
+effectiveUntil = 2027-01-31
+reason = "Issue #64: denial of service on deeply nested documents; cheerio only parses pages of one fixed host (bambase)"
+
+[[IgnoredVulns]]
+id = "GHSA-f3vc-4w2g-4762"
+effectiveUntil = 2027-01-31
+reason = "Issue #64: denial of service on deeply nested documents; cheerio only parses pages of one fixed host (bambase)"
+
+[[IgnoredVulns]]
+id = "GHSA-pvqx-4ghw-x6gp"
+effectiveUntil = 2027-01-31
+reason = "Issue #64: denial of service on deeply nested documents; cheerio only parses pages of one fixed host (bambase)"
+
+[[IgnoredVulns]]
+id = "GHSA-qx47-vpjg-465w"
+effectiveUntil = 2027-01-31
+reason = "Issue #64: denial of service on deeply nested documents; cheerio only parses pages of one fixed host (bambase)"
